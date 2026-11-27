@@ -1,0 +1,18 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Cardinal Badges: Inner Ring (at r=100, center 160, 160)" filter="url(#filter0_d_0_21)">
+<rect x="2" y="1" width="22" height="22" rx="11" fill="#0099FF" shape-rendering="crispEdges"/>
+<path id="Icon" d="M12.185 14.545H9.185L12.085 10.535V9.475L11.225 8.605H9.285L8.425 9.475V10.215H9.435V9.265L9.635 9.085H10.875L11.075 9.265V10.695L8.375 14.545V15.395H12.185V14.545V14.545M15.575 12.655H13.575L15.575 9.595V12.655V12.655M17.625 13.365V12.655H16.625V8.605H15.575L12.955 12.655V13.365H15.575V15.395H16.625V13.365H17.625V13.365" fill="white"/>
+</g>
+<defs>
+<filter id="filter0_d_0_21" x="0" y="0" width="26" height="26" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="1"/>
+<feGaussianBlur stdDeviation="1"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.05 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_21"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_21" result="shape"/>
+</filter>
+</defs>
+</svg>

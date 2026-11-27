@@ -1,0 +1,137 @@
+.aa-settings-content {
+  --background: var(--aa-canvas);
+}
+
+.aa-settings-screen {
+  width: 100%;
+  max-width: 390px;
+  margin: 0 auto;
+  padding: 24px 16px 20px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aa-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aa-location-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  background: var(--aa-surface-slate);
+  border: 1px solid var(--aa-border);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 11px;
+  color: var(--aa-text-primary);
+  cursor: pointer;
+}
+
+.aa-density-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: var(--aa-surface-slate);
+  border: 1px solid var(--aa-border);
+}
+
+.aa-density-btn {
+  border: none;
+  background: transparent;
+  border-radius: 9999px;
+  padding: 2px 9px;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--aa-text-muted);
+  cursor: pointer;
+}
+
+.aa-density-btn--active {
+  background: var(--aa-primary);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.aa-bento-grid {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.aa-bento-grid--3x3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 112.67px;
+}
+
+.aa-bento-grid--2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 132px;
+}
+
+.aa-bento-tile {
+  padding: 11px;
+  border-radius: 16px;
+  background: var(--aa-surface-slate);
+  border: 1px solid var(--aa-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.aa-bento-tile--active {
+  background: var(--aa-soft-tint);
+  border-color: var(--aa-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.aa-bento-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.aa-bento-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.aa-bento-tile--active .aa-bento-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.aa-bento-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aa-bento-title {
+  font-size: 11px;
+  line-height: 13.75px;
+  color: var(--aa-text-primary);
+}
+
+.aa-bento-sub {
+  font-size: 9.5px;
+  line-height: 14.25px;
+  color: var(--aa-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

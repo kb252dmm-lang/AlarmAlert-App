@@ -1,0 +1,107 @@
+/* AlarmAlert UI Design Tokens (extracted from Figma frame 5:2 "Палітра кольорів") */
+
+:root {
+  /* Core Palette from Figma */
+  --aa-primary: #0099ff;
+  --aa-sky-accent: #60bfff;
+  --aa-soft-tint: #edf6ff;
+  --aa-surface-slate: #f4f7fb;
+  --aa-alert-red: #f72103;
+  --aa-text-primary: #0f172a;
+  --aa-text-muted: #64748b;
+  --aa-canvas: #fdfdfe;
+
+  /* Supporting Borders & Tints */
+  --aa-border: #e6edf5;
+  --aa-border-subtle: #f1f5f9;
+  --aa-border-input: #e2e8f0;
+  --aa-border-bot: #d8eeff;
+  --aa-border-chip: #bfdbfe;
+  --aa-text-bot: #1e293b;
+  --aa-text-secondary: #475569;
+  --aa-text-chip: #334155;
+  --aa-text-placeholder: #94a3b8;
+
+  /* Typography */
+  --aa-font-mono: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Roboto', sans-serif;
+  --aa-font-display: 'Steps Mono UA', 'Cascadia Mono', ui-monospace, monospace;
+
+  /* Ionic Theme Overrides */
+  --ion-font-family: var(--aa-font-mono);
+  --ion-background-color: var(--aa-canvas);
+  --ion-text-color: var(--aa-text-primary);
+  --ion-color-primary: var(--aa-primary);
+  --ion-color-primary-rgb: 0, 153, 255;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #0087e0;
+  --ion-color-primary-tint: #1aa3ff;
+
+  --ion-color-danger: var(--aa-alert-red);
+  --ion-color-danger-rgb: 247, 33, 3;
+  --ion-color-danger-contrast: #ffffff;
+
+  --ion-tab-bar-background: rgba(253, 253, 254, 0.96);
+  --ion-tab-bar-border-color: var(--aa-border);
+  --ion-tab-bar-color: var(--aa-text-muted);
+  --ion-tab-bar-color-selected: var(--aa-primary);
+}
+
+html,
+body,
+.ion-page {
+  background: var(--aa-canvas);
+  color: var(--aa-text-primary);
+  font-family: var(--aa-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.aa-tab-bar {
+  height: 64px;
+  border-top: 1px solid var(--aa-border);
+  background: rgba(253, 253, 254, 0.96);
+  backdrop-filter: blur(12px);
+  padding: 0 4px;
+}
+
+.aa-tab-btn {
+  --color: var(--aa-text-muted);
+  --color-selected: var(--aa-primary);
+  --padding-start: 2px;
+  --padding-end: 2px;
+  font-size: 9px;
+  letter-spacing: -0.225px;
+}
+
+.aa-tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-bottom: 3px;
+}
+
+.aa-tab-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.aa-tab-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--aa-primary);
+}
+
+.aa-tab-label {
+  font-size: 9px;
+  line-height: 13px;
+  letter-spacing: -0.225px;
+  white-space: nowrap;
+}
