@@ -66,6 +66,8 @@ describe('AlarmAlert App', () => {
     expect(screen.queryByText(/скинути/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('chat-empty-state')).toBeInTheDocument();
     expect(screen.queryByText(/API \/ Вебхук/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Claude Haiku/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Запит під маршрут/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('map-picker-page')).toBeInTheDocument();
   });
 

@@ -3,14 +3,12 @@ import React, { useRef, useState } from 'react';
 
 import benderAvatar from '../assets/figma/bender-avatar.svg';
 import iconMicBtn from '../assets/figma/icon-mic-btn.svg';
-import iconPhotoBtn from '../assets/figma/icon-photo-btn.svg';
 import iconPhotoWhite from '../assets/figma/icon-photo-white.svg';
 import iconSendBtn from '../assets/figma/icon-send-btn.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
 import type { ConditionKey, SmartAlarmChip } from '../data/mockAlarmData';
 import { getTranslations } from '../i18n/translations';
 import {
-  CHEAP_VOICE_MODEL,
   getBrowserSpeechRecognitionCtor,
   transcribeAudioWithGpt,
   type SpeechRecognitionInstance,
@@ -161,10 +159,6 @@ const AiBotPage: React.FC = () => {
   return (
     <IonPage data-testid="ai-bot-page">
       <IonContent fullscreen className="aa-bot-content">
-        <div className="aa-bot-topbar">
-          <span className="aa-bot-mode-badge">● Claude Haiku 5.5 · 🎙 {CHEAP_VOICE_MODEL}</span>
-        </div>
-
         <div className="aa-bot-stream" data-testid="chat-stream">
           {messages.length === 0 && !isBotLoading && (
             <div className="aa-bot-empty" data-testid="chat-empty-state">
@@ -213,7 +207,7 @@ const AiBotPage: React.FC = () => {
                 <div className="aa-bubble-bot">
                   <div className="aa-bot-header">
                     <span className="aa-bot-dot" />
-                    <span className="aa-bot-title">{msg.providerBadge ?? 'ШІ-ПОМІЧНИК'}</span>
+                    <span className="aa-bot-title">ШІ-ПОМІЧНИК</span>
                   </div>
 
                   <p className="aa-msg-text aa-msg-text--bot">{msg.text}</p>
@@ -245,7 +239,7 @@ const AiBotPage: React.FC = () => {
           {isRecording && (
             <div className="aa-bot-thinking">🎙 Слухаю голос... Натисніть мікрофон ще раз, щоб надіслати.</div>
           )}
-          {isTranscribing && <div className="aa-bot-thinking">⏳ Розпізнавання голосу ({CHEAP_VOICE_MODEL})...</div>}
+          {isTranscribing && <div className="aa-bot-thinking">⏳ Розпізнавання голосу...</div>}
         </div>
       </IonContent>
 
@@ -279,25 +273,13 @@ const AiBotPage: React.FC = () => {
 
           <div className="aa-composer-actions">
             <button
-              aria-label="Запит під маршрут"
-              className="aa-action-btn aa-action-btn--blue"
-              onClick={() => {
-                setErrorText(null);
-                setInputText('Коли мені виходити на першу пару з урахуванням маршруту?');
-              }}
-              type="button"
-            >
-              <img alt="" className="aa-action-icon" src={iconPhotoBtn} />
-            </button>
-
-            <button
               aria-label="Голосовий ввід"
               aria-pressed={isRecording}
               className={`aa-action-btn aa-action-btn--red ${isRecording ? 'aa-action-btn--recording' : ''}`}
               data-testid="bot-voice-btn"
               disabled={isTranscribing}
               onClick={() => void handleToggleVoiceInput()}
-              title={`Голос (${CHEAP_VOICE_MODEL})`}
+              title="Голосовий ввід"
               type="button"
             >
               <img alt="" className="aa-action-icon" src={iconMicBtn} />
