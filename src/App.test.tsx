@@ -34,12 +34,23 @@ describe('AlarmAlert App', () => {
     fireEvent.click(screen.getByTestId('dial-minute-43'));
     expect(screen.getByTestId('dial-selected-time')).toHaveTextContent('07:43');
 
+    // Гортаємо стрілкою › до Сб та Нд і обираємо Сб
+    fireEvent.click(screen.getByTestId('days-next-btn'));
+    expect(screen.getByTestId('day-pill-Сб')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('days-next-btn'));
+    expect(screen.getByTestId('day-pill-Нд')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('day-pill-Сб'));
+    fireEvent.click(screen.getByTestId('days-prev-btn'));
+    fireEvent.click(screen.getByTestId('days-prev-btn'));
+    expect(screen.getByTestId('day-pill-Пн')).toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('condition-frost'));
     fireEvent.click(screen.getByTestId('add-alarm-fab'));
 
     const createdRow = screen.getByTestId('alarm-row-07:43');
     expect(createdRow).toBeInTheDocument();
     expect(createdRow).toHaveTextContent('Житомирська обл. · Житомирський р-н');
+    expect(createdRow).toHaveTextContent('Сб');
     expect(createdRow).toHaveTextContent('🥶');
   });
 

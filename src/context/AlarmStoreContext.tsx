@@ -69,6 +69,9 @@ function doesAlarmMatchToday(days: string, jsDay: number): boolean {
   if (clean.includes('Пн–Пт') || clean.includes('Пн-Пт')) {
     return jsDay >= 1 && jsDay <= 5;
   }
+  if (clean.includes('Сб–Нд') || clean.includes('Сб-Нд')) {
+    return jsDay === 0 || jsDay === 6;
+  }
   const todayCode = JS_DAY_TO_UA[jsDay];
   return clean.includes(todayCode);
 }
@@ -428,7 +431,19 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       requestBrowserNotifications();
       const cleanTime = time.trim() || '07:30';
       const chosenConditions = conditions ?? activeConditions;
-      const daysLabel = activeDays.length === 5 ? 'Пн–Пт' : activeDays.length > 0 ? activeDays.join(', ') : 'Щодня';
+      const orderedDays = WEEK_DAYS.filter((d) => activeDays.includes(d));
+      const isWeekdaysOnly =
+        orderedDays.length === 5 &&
+        orderedDays.every((d) => d === 'Пн' || d === 'Вт' || d === 'Ср' || d === 'Чт' || d === 'Пт');
+      const isWeekendOnly = orderedDays.length === 2 && orderedDays[0] === 'Сб' && orderedDays[1] === 'Нд';
+      const daysLabel =
+        orderedDays.length === 7 || orderedDays.length === 0
+          ? 'Щодня'
+          : isWeekdaysOnly
+            ? 'Пн–Пт'
+            : isWeekendOnly
+              ? 'Сб–Нд'
+              : orderedDays.join(', ');
       const locSubtitle = formatLocationSubtitle(selectedLocation);
 
       setAlarms((prev) => [

@@ -62,7 +62,6 @@ const AlarmsPage: React.FC = () => {
     deleteAlarm,
     triggerTestAlarm,
     toggleDay,
-    shiftActiveDay,
     toggleCondition,
     openMapPickerTab,
     setActiveTile,
@@ -71,9 +70,15 @@ const AlarmsPage: React.FC = () => {
   const t = getTranslations(settings.language);
   const [dialHour, setDialHour] = useState<number>(6);
   const [dialMinute, setDialMinute] = useState<number>(23);
+  const [dayStartIdx, setDayStartIdx] = useState<number>(0);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const activeRingRef = useRef<'hour' | 'minute' | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const visibleDays = Array.from({ length: 5 }, (_, i) => WEEK_DAYS[(dayStartIdx + i) % WEEK_DAYS.length]);
+  const scrollDays = (delta: -1 | 1) => {
+    setDayStartIdx((prev) => (prev + delta + WEEK_DAYS.length) % WEEK_DAYS.length);
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setNowDate(new Date()), 1000);
@@ -419,24 +424,26 @@ const AlarmsPage: React.FC = () => {
             </IonFabButton>
           </div>
 
-          {/* 2. 5-Day Slider with Arrows */}
+          {/* 2. 7-Day Carousel Slider (Пн–Нд, 5 видимих кнопок + гортання стрілками ‹ ›) */}
           <div className="aa-days-row">
             <button
               aria-label="Попередній день"
               className="aa-arrow-btn"
-              onClick={() => shiftActiveDay(-1)}
+              data-testid="days-prev-btn"
+              onClick={() => scrollDays(-1)}
               type="button"
             >
               ‹
             </button>
 
             <div className="aa-days-pills">
-              {WEEK_DAYS.map((day) => {
+              {visibleDays.map((day) => {
                 const isActive = activeDays.includes(day);
                 return (
                   <button
                     aria-pressed={isActive}
                     className={`aa-day-pill ${isActive ? 'aa-day-pill--active' : ''}`}
+                    data-testid={`day-pill-${day}`}
                     key={day}
                     onClick={() => toggleDay(day)}
                     type="button"
@@ -450,7 +457,8 @@ const AlarmsPage: React.FC = () => {
             <button
               aria-label="Наступний день"
               className="aa-arrow-btn"
-              onClick={() => shiftActiveDay(1)}
+              data-testid="days-next-btn"
+              onClick={() => scrollDays(1)}
               type="button"
             >
               ›

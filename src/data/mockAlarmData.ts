@@ -4,7 +4,7 @@ import { DEFAULT_SELECTED_LOCATION, type SelectedLocation } from '../services/ge
 import type { TransportProfile } from '../services/routeApi';
 
 export type ConditionKey = 'alert' | 'rain' | 'frost';
-export type DayCode = 'Пн' | 'Вт' | 'Ср' | 'Чт' | 'Пт';
+export type DayCode = 'Пн' | 'Вт' | 'Ср' | 'Чт' | 'Пт' | 'Сб' | 'Нд';
 export type GridDensity = '2x2' | '3x3';
 export type AppLanguage = 'uk' | 'en';
 
@@ -84,7 +84,7 @@ export interface AppSettingsState {
   n8nWebhookUrl: string;
 }
 
-export const WEEK_DAYS: DayCode[] = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт'];
+export const WEEK_DAYS: DayCode[] = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 
 export const MOCK_REGIONS: RegionOption[] = [
   {
