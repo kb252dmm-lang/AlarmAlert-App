@@ -334,6 +334,7 @@ function handleRozkladProxy(req, res) {
 
 const server = http.createServer((req, res) => {
   const url = req.url || '/';
+  const pathname = url.split('?')[0];
   setCorsHeaders(res);
 
   if (req.method === 'OPTIONS') {
@@ -342,7 +343,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (url === '/health' || url.startsWith('/health?')) {
+  if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(
       JSON.stringify({
@@ -355,27 +356,27 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (url.startsWith('/api/alerts')) {
+  if (pathname === '/api/alerts') {
     void handleAlerts(res);
     return;
   }
-  if (url.startsWith('/api/openroute')) {
-    void handleOpenRoute(req, res);
-    return;
-  }
-  if (url.startsWith('/api/openrouter-chat')) {
+  if (pathname === '/api/openrouter-chat') {
     void handleOpenRouterProxy(req, res, 'https://openrouter.ai/api/v1/chat/completions', 15000);
     return;
   }
-  if (url.startsWith('/api/openrouter-transcribe')) {
+  if (pathname === '/api/openrouter-transcribe') {
     void handleOpenRouterProxy(req, res, 'https://openrouter.ai/api/v1/audio/transcriptions', 20000);
     return;
   }
-  if (url.startsWith('/api/ai-free')) {
+  if (pathname === '/api/openroute') {
+    void handleOpenRoute(req, res);
+    return;
+  }
+  if (pathname === '/api/ai-free') {
     void handleFreeAi(req, res);
     return;
   }
-  if (url.startsWith('/schedule/')) {
+  if (pathname.startsWith('/schedule/')) {
     handleRozkladProxy(req, res);
     return;
   }
