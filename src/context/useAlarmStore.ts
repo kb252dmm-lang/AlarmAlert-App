@@ -7,30 +7,68 @@ import type {
   ConditionKey,
   DayCode,
   GridDensity,
+  LessonItem,
   RegionOption,
   SmartAlarmChip,
 } from '../data/mockAlarmData';
+import type { SkippedAlarmNotice } from '../services/alarmEvaluator';
+import type { AlertsSnapshot } from '../services/alertsApi';
+import type { SelectedLocation } from '../services/geocodingApi';
+import type { RouteSummary, TransportProfile } from '../services/routeApi';
+import type { WeatherResult } from '../services/weatherApi';
 
 export interface AlarmStoreValue {
   alarms: AlarmItem[];
   activeDays: DayCode[];
   activeConditions: ConditionKey[];
   messages: ChatMessage[];
+  lessons: LessonItem[];
   settings: AppSettingsState;
   currentRegion: RegionOption;
+  selectedLocation: SelectedLocation;
+  weather: WeatherResult;
+  alertsSnapshot: AlertsSnapshot;
+  routeSummary: RouteSummary;
+  ringingAlarm: AlarmItem | null;
+  skippedNotice: SkippedAlarmNotice | null;
+  isBotLoading: boolean;
+  isRouteLoading: boolean;
   toggleAlarm: (id: string) => void;
+  addAlarm: (time: string, label?: string, conditions?: ConditionKey[]) => void;
+  deleteAlarm: (id: string) => void;
+  dismissRingingAlarm: () => void;
+  dismissSkippedNotice: () => void;
+  snoozeRingingAlarm: (minutes?: number) => void;
+  triggerTestAlarm: (alarm?: AlarmItem) => Promise<void>;
   toggleDay: (day: DayCode) => void;
   shiftActiveDay: (direction: -1 | 1) => void;
   toggleCondition: (condition: ConditionKey) => void;
   resetConditions: () => void;
   applySmartAlarm: (chip: SmartAlarmChip) => void;
-  sendBotPrompt: (rawText: string) => { ok: boolean; error?: string };
+  sendBotPrompt: (rawText: string) => Promise<{ ok: boolean; error?: string }>;
+  addLesson: (lesson: Omit<LessonItem, 'id'>) => void;
+  deleteLesson: (id: string) => void;
   setGridDensity: (density: GridDensity) => void;
   setActiveTile: (tileId: string) => void;
   cycleRegion: () => void;
+  setSelectedLocation: (location: SelectedLocation) => void;
+  openMapPickerTab: () => void;
   toggleSettingFlag: (key: 'alertsEnabled' | 'weatherEnabled' | 'vibrationEnabled') => void;
   cycleMelody: () => void;
   toggleThemeLabel: () => void;
+  toggleLanguage: () => void;
+  updateApiConfig: (
+    patch: Partial<
+      Pick<
+        AppSettingsState,
+        'orsApiKey' | 'orsWebhookUrl' | 'geminiApiKey' | 'voiceApiKey' | 'n8nWebhookUrl' | 'transportProfile'
+      >
+    >,
+  ) => void;
+  refreshLiveWeather: () => Promise<void>;
+  refreshLiveAlerts: () => Promise<void>;
+  refreshRoute: (profileOverride?: TransportProfile, keyOverride?: string, webhookOverride?: string) => Promise<void>;
+  resetAllLocalData: () => void;
 }
 
 export const AlarmStoreContext = createContext<AlarmStoreValue | null>(null);

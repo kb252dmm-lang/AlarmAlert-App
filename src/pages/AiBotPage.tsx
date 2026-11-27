@@ -1,5 +1,5 @@
 import { IonContent, IonFooter, IonPage, useIonRouter } from '@ionic/react';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 import benderAvatar from '../assets/figma/bender-avatar.svg';
 import iconMicBtn from '../assets/figma/icon-mic-btn.svg';
@@ -8,6 +8,13 @@ import iconPhotoWhite from '../assets/figma/icon-photo-white.svg';
 import iconSendBtn from '../assets/figma/icon-send-btn.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
 import type { ConditionKey, SmartAlarmChip } from '../data/mockAlarmData';
+import { getTranslations } from '../i18n/translations';
+import {
+  CHEAP_VOICE_MODEL,
+  getBrowserSpeechRecognitionCtor,
+  transcribeAudioWithGpt,
+  type SpeechRecognitionInstance,
+} from '../services/voiceApi';
 import './AiBotPage.css';
 
 const CONDITION_EMOJI: Record<ConditionKey, string> = {
@@ -18,18 +25,26 @@ const CONDITION_EMOJI: Record<ConditionKey, string> = {
 
 const AiBotPage: React.FC = () => {
   const router = useIonRouter();
-  const { messages, sendBotPrompt, applySmartAlarm } = useAlarmStore();
+  const { messages, settings, isBotLoading, sendBotPrompt, applySmartAlarm } = useAlarmStore();
+  const t = getTranslations(settings.language);
+
   const [inputText, setInputText] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const speechRecRef = useRef<SpeechRecognitionInstance | null>(null);
 
-  const handleSend = () => {
-    const result = sendBotPrompt(inputText);
+  const handleSend = async (overrideText?: string) => {
+    const textToSend = overrideText ?? inputText;
+    setInputText('');
+    const result = await sendBotPrompt(textToSend);
     if (!result.ok) {
       setErrorText(result.error ?? 'Помилка введення');
       return;
     }
     setErrorText(null);
-    setInputText('');
   };
 
   const handleChipClick = (chip: SmartAlarmChip) => {
@@ -37,10 +52,132 @@ const AiBotPage: React.FC = () => {
     router.push('/alarms', 'back');
   };
 
+  const stopAllRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    if (speechRecRef.current) {
+      speechRecRef.current.stop();
+    }
+    setIsRecording(false);
+  };
+
+  const startWebSpeechFallback = () => {
+    const SpeechRec = getBrowserSpeechRecognitionCtor();
+    if (!SpeechRec) {
+      setErrorText('Голосовий ввід недоступний у цьому браузері.');
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = settings.language === 'en' ? 'en-US' : 'uk-UA';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      speechRecRef.current = rec;
+
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        if (transcript) {
+          setInputText('');
+          void handleSend(transcript);
+        }
+      };
+      rec.onerror = (ev) => {
+        if (ev.error !== 'aborted') {
+          setErrorText(`Голосовий ввід: ${ev.error ?? 'перевірте дозвіл мікрофона'}`);
+        }
+        setIsRecording(false);
+      };
+      rec.onend = () => {
+        setIsRecording(false);
+        speechRecRef.current = null;
+      };
+      rec.start();
+      setIsRecording(true);
+    } catch {
+      setErrorText('Не вдалося запустити мікрофон.');
+      setIsRecording(false);
+    }
+  };
+
+  const handleToggleVoiceInput = async () => {
+    setErrorText(null);
+
+    if (isRecording) {
+      stopAllRecording();
+      return;
+    }
+
+    // Записуємо чистий аудіопотік і відправляємо на сервер (/api/openrouter-transcribe -> gpt-4o-mini-transcribe)
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.mediaDevices?.getUserMedia &&
+      typeof MediaRecorder !== 'undefined'
+    ) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        chunksRef.current = [];
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        };
+
+        recorder.onstop = () => {
+          stream.getTracks().forEach((tr) => tr.stop());
+          const audioBlob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          setIsRecording(false);
+          setIsTranscribing(true);
+
+          void transcribeAudioWithGpt({
+            audioBlob,
+            language: settings.language === 'en' ? 'en' : 'uk',
+          })
+            .then((res) => {
+              setInputText('');
+              void handleSend(res.text);
+            })
+            .catch((err) => {
+              setErrorText(err instanceof Error ? err.message : 'Помилка розпізнавання голосу');
+            })
+            .finally(() => {
+              setIsTranscribing(false);
+            });
+        };
+
+        recorder.start(200);
+        setIsRecording(true);
+        return;
+      } catch {
+        startWebSpeechFallback();
+        return;
+      }
+    }
+
+    startWebSpeechFallback();
+  };
+
   return (
     <IonPage data-testid="ai-bot-page">
       <IonContent fullscreen className="aa-bot-content">
+        <div className="aa-bot-topbar">
+          <span className="aa-bot-mode-badge">● Claude Haiku 5.5 · 🎙 {CHEAP_VOICE_MODEL}</span>
+        </div>
+
         <div className="aa-bot-stream" data-testid="chat-stream">
+          {messages.length === 0 && !isBotLoading && (
+            <div className="aa-bot-empty" data-testid="chat-empty-state">
+              <div className="aa-bot-avatar-wrap">
+                <img alt="ШІ-бот" className="aa-bot-avatar" src={benderAvatar} />
+              </div>
+              <p className="aa-bot-empty-title">ШІ-помічник готовий до спілкування</p>
+              <p className="aa-bot-empty-sub">
+                Запитай будь-що текстом або голосом, або скажи «постав будильник через 2 хвилини».
+              </p>
+            </div>
+          )}
+
           {messages.map((msg) =>
             msg.sender === 'user' ? (
               <div className="aa-msg-row aa-msg-row--user" key={msg.id}>
@@ -76,7 +213,7 @@ const AiBotPage: React.FC = () => {
                 <div className="aa-bubble-bot">
                   <div className="aa-bot-header">
                     <span className="aa-bot-dot" />
-                    <span className="aa-bot-title">ШІ-ПОМІЧНИК</span>
+                    <span className="aa-bot-title">{msg.providerBadge ?? 'ШІ-ПОМІЧНИК'}</span>
                   </div>
 
                   <p className="aa-msg-text aa-msg-text--bot">{msg.text}</p>
@@ -103,6 +240,12 @@ const AiBotPage: React.FC = () => {
               </div>
             ),
           )}
+
+          {isBotLoading && <div className="aa-bot-thinking">{t.bot.thinking}</div>}
+          {isRecording && (
+            <div className="aa-bot-thinking">🎙 Слухаю голос... Натисніть мікрофон ще раз, щоб надіслати.</div>
+          )}
+          {isTranscribing && <div className="aa-bot-thinking">⏳ Розпізнавання голосу ({CHEAP_VOICE_MODEL})...</div>}
         </div>
       </IonContent>
 
@@ -118,7 +261,7 @@ const AiBotPage: React.FC = () => {
           className="aa-composer-bar"
           onSubmit={(e) => {
             e.preventDefault();
-            handleSend();
+            void handleSend();
           }}
         >
           <input
@@ -129,18 +272,18 @@ const AiBotPage: React.FC = () => {
               setInputText(e.target.value);
               if (errorText) setErrorText(null);
             }}
-            placeholder="Повідомлення..."
+            placeholder={isRecording ? 'Говоріть у мікрофон...' : t.bot.placeholder}
             type="text"
             value={inputText}
           />
 
           <div className="aa-composer-actions">
             <button
-              aria-label="Додати фото розкладу (тестовий запит)"
+              aria-label="Запит під маршрут"
               className="aa-action-btn aa-action-btn--blue"
               onClick={() => {
                 setErrorText(null);
-                setInputText('Постав будильник на 08:00 при тривозі');
+                setInputText('Коли мені виходити на першу пару з урахуванням маршруту?');
               }}
               type="button"
             >
@@ -148,12 +291,13 @@ const AiBotPage: React.FC = () => {
             </button>
 
             <button
-              aria-label="Записати голос (тестовий запит)"
-              className="aa-action-btn aa-action-btn--red"
-              onClick={() => {
-                setErrorText(null);
-                setInputText('Додай будильник 07:45 якщо дощ');
-              }}
+              aria-label="Голосовий ввід"
+              aria-pressed={isRecording}
+              className={`aa-action-btn aa-action-btn--red ${isRecording ? 'aa-action-btn--recording' : ''}`}
+              data-testid="bot-voice-btn"
+              disabled={isTranscribing}
+              onClick={() => void handleToggleVoiceInput()}
+              title={`Голос (${CHEAP_VOICE_MODEL})`}
               type="button"
             >
               <img alt="" className="aa-action-icon" src={iconMicBtn} />
@@ -163,6 +307,7 @@ const AiBotPage: React.FC = () => {
               aria-label="Надіслати"
               className="aa-action-btn aa-action-btn--red"
               data-testid="bot-send-btn"
+              disabled={isBotLoading}
               type="submit"
             >
               <img alt="" className="aa-action-icon aa-action-icon--send" src={iconSendBtn} />

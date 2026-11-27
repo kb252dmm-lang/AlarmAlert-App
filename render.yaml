@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: alarmalert-app
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ORS_API_KEY
+        sync: false

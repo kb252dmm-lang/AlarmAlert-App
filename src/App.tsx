@@ -11,10 +11,15 @@ import tabBot from './assets/figma/tab-bot.svg';
 import tabSchedule from './assets/figma/tab-schedule.svg';
 import tabSettingsActive from './assets/figma/tab-settings-active.svg';
 import tabSettings from './assets/figma/tab-settings.svg';
+import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
+import { useAlarmStore } from './context/useAlarmStore';
+import { getTranslations } from './i18n/translations';
 import AiBotPage from './pages/AiBotPage';
 import AlarmsPage from './pages/AlarmsPage';
-import OutOfScopeStubPage from './pages/OutOfScopeStubPage';
+import AlertsMapPage from './pages/AlertsMapPage';
+import MapPickerPage from './pages/MapPickerPage';
+import SchedulePage from './pages/SchedulePage';
 import SettingsPage from './pages/SettingsPage';
 
 /* Core CSS required for Ionic components to work properly */
@@ -40,69 +45,78 @@ setupIonicReact({
   mode: 'ios',
 });
 
-const App: React.FC = () => {
+const AppShell: React.FC = () => {
   const [selectedTab, setSelectedTab] = useState<string>('alarms');
+  const { settings } = useAlarmStore();
+  const t = getTranslations(settings.language);
+
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/map-picker')) {
+    return <MapPickerPage />;
+  }
 
   return (
-    <IonApp>
-      <AlarmStoreProvider>
-        <IonReactRouter>
-          <IonTabs onIonTabsDidChange={(e) => setSelectedTab(e.detail.tab)}>
-            <IonRouterOutlet>
-              <Route element={<AlarmsPage />} path="/alarms" />
-              <Route element={<OutOfScopeStubPage title="Тривоги" />} path="/alerts" />
-              <Route element={<OutOfScopeStubPage title="Розклад" />} path="/schedule" />
-              <Route element={<AiBotPage />} path="/ai-bot" />
-              <Route element={<SettingsPage />} path="/settings" />
-              <Route element={<Navigate replace to="/alarms" />} path="/" />
-            </IonRouterOutlet>
+    <IonReactRouter>
+      <IonTabs onIonTabsDidChange={(e) => setSelectedTab(e.detail.tab)}>
+        <IonRouterOutlet>
+          <Route element={<AlarmsPage />} path="/alarms" />
+          <Route element={<AlertsMapPage />} path="/alerts" />
+          <Route element={<SchedulePage />} path="/rozklad" />
+          <Route element={<Navigate replace to="/rozklad" />} path="/schedule" />
+          <Route element={<AiBotPage />} path="/ai-bot" />
+          <Route element={<SettingsPage />} path="/settings" />
+          <Route element={<MapPickerPage />} path="/map-picker" />
+          <Route element={<Navigate replace to="/alarms" />} path="/" />
+        </IonRouterOutlet>
 
-            <IonTabBar className="aa-tab-bar" slot="bottom">
-              <IonTabButton className="aa-tab-btn" href="/alarms" tab="alarms">
-                <span className="aa-tab-icon-wrap">
-                  <img alt="" className="aa-tab-icon" src={selectedTab === 'alarms' ? tabAlarmActive : tabAlarm} />
-                </span>
-                <IonLabel className="aa-tab-label">Будильник</IonLabel>
-              </IonTabButton>
+        <IonTabBar className="aa-tab-bar" slot="bottom">
+          <IonTabButton className="aa-tab-btn" href="/alarms" tab="alarms">
+            <span className="aa-tab-icon-wrap">
+              <img alt="" className="aa-tab-icon" src={selectedTab === 'alarms' ? tabAlarmActive : tabAlarm} />
+            </span>
+            <IonLabel className="aa-tab-label">{t.tabs.alarms}</IonLabel>
+          </IonTabButton>
 
-              <IonTabButton className="aa-tab-btn" href="/alerts" tab="alerts">
-                <span className="aa-tab-icon-wrap">
-                  <img alt="" className="aa-tab-icon" src={tabAlerts} />
-                </span>
-                <IonLabel className="aa-tab-label">Тривоги</IonLabel>
-              </IonTabButton>
+          <IonTabButton className="aa-tab-btn" href="/alerts" tab="alerts">
+            <span className="aa-tab-icon-wrap">
+              <img alt="" className="aa-tab-icon" src={tabAlerts} />
+            </span>
+            <IonLabel className="aa-tab-label">{t.tabs.alerts}</IonLabel>
+          </IonTabButton>
 
-              <IonTabButton className="aa-tab-btn" href="/schedule" tab="schedule">
-                <span className="aa-tab-icon-wrap">
-                  <img alt="" className="aa-tab-icon" src={tabSchedule} />
-                </span>
-                <IonLabel className="aa-tab-label">Розклад</IonLabel>
-              </IonTabButton>
+          <IonTabButton className="aa-tab-btn" href="/rozklad" tab="schedule">
+            <span className="aa-tab-icon-wrap">
+              <img alt="" className="aa-tab-icon" src={tabSchedule} />
+            </span>
+            <IonLabel className="aa-tab-label">{t.tabs.schedule}</IonLabel>
+          </IonTabButton>
 
-              <IonTabButton className="aa-tab-btn" href="/ai-bot" tab="ai-bot">
-                <span className="aa-tab-icon-wrap">
-                  <img alt="" className="aa-tab-icon" src={selectedTab === 'ai-bot' ? tabBotActive : tabBot} />
-                  {selectedTab === 'ai-bot' && <span className="aa-tab-dot" />}
-                </span>
-                <IonLabel className="aa-tab-label">ШІ-бот</IonLabel>
-              </IonTabButton>
+          <IonTabButton className="aa-tab-btn" href="/ai-bot" tab="ai-bot">
+            <span className="aa-tab-icon-wrap">
+              <img alt="" className="aa-tab-icon" src={selectedTab === 'ai-bot' ? tabBotActive : tabBot} />
+              {selectedTab === 'ai-bot' && <span className="aa-tab-dot" />}
+            </span>
+            <IonLabel className="aa-tab-label">{t.tabs.aiBot}</IonLabel>
+          </IonTabButton>
 
-              <IonTabButton className="aa-tab-btn" href="/settings" tab="settings">
-                <span className="aa-tab-icon-wrap">
-                  <img
-                    alt=""
-                    className="aa-tab-icon"
-                    src={selectedTab === 'settings' ? tabSettingsActive : tabSettings}
-                  />
-                </span>
-                <IonLabel className="aa-tab-label">Налаштування</IonLabel>
-              </IonTabButton>
-            </IonTabBar>
-          </IonTabs>
-        </IonReactRouter>
-      </AlarmStoreProvider>
-    </IonApp>
+          <IonTabButton className="aa-tab-btn" href="/settings" tab="settings">
+            <span className="aa-tab-icon-wrap">
+              <img alt="" className="aa-tab-icon" src={selectedTab === 'settings' ? tabSettingsActive : tabSettings} />
+            </span>
+            <IonLabel className="aa-tab-label">{t.tabs.settings}</IonLabel>
+          </IonTabButton>
+        </IonTabBar>
+      </IonTabs>
+    </IonReactRouter>
   );
 };
+
+const App: React.FC = () => (
+  <IonApp>
+    <AlarmStoreProvider>
+      <AppShell />
+      <AlarmRingingOverlay />
+    </AlarmStoreProvider>
+  </IonApp>
+);
 
 export default App;

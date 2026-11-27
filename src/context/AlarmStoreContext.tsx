@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   MOCK_INITIAL_ALARMS,
+  MOCK_INITIAL_LESSONS,
   MOCK_INITIAL_MESSAGES,
   MOCK_INITIAL_SETTINGS,
   MOCK_REGIONS,
@@ -12,25 +13,502 @@ import {
   type ConditionKey,
   type DayCode,
   type GridDensity,
+  type LessonItem,
+  type RegionOption,
   type SmartAlarmChip,
 } from '../data/mockAlarmData';
+import { UKRAINE_OBLASTS } from '../data/ukraineOblasts';
+import { askAiAssistant } from '../services/aiBotApi';
+import { addMinutesToHHMM, evaluateAlarmConditions, type SkippedAlarmNotice } from '../services/alarmEvaluator';
+import { fetchLiveUkraineAlerts, lookupOblastAlert, type AlertsSnapshot } from '../services/alertsApi';
+import { DEFAULT_SELECTED_LOCATION, formatLocationSubtitle, type SelectedLocation } from '../services/geocodingApi';
+import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
+import {
+  playTestChime,
+  requestBrowserNotifications,
+  showAlarmNotification,
+  showSilentSkippedNotification,
+  startAlarmLoop,
+  stopAlarmLoop,
+  unlockAudioContext,
+} from '../services/soundService';
+import { fetchLiveWeather, formatLocationDateTime, type WeatherResult } from '../services/weatherApi';
 
 import { AlarmStoreContext } from './useAlarmStore';
 
-const TIME_PATTERN = /\b([01]?\d|2[0-3]):([0-5]\d)\b/;
+export const STORAGE_KEY = 'alarmalert_state_v4';
+export const LOCATION_SYNC_CHANNEL = 'alarmalert_location_sync_v4';
+
+interface PersistedState {
+  alarms?: AlarmItem[];
+  activeDays?: DayCode[];
+  activeConditions?: ConditionKey[];
+  messages?: ChatMessage[];
+  lessons?: LessonItem[];
+  settings?: Partial<AppSettingsState>;
+}
+
+function loadPersistedState(): PersistedState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as PersistedState;
+  } catch {
+    return {};
+  }
+}
+
+const JS_DAY_TO_UA = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+
+function doesAlarmMatchToday(days: string, jsDay: number): boolean {
+  const clean = days.trim();
+  if (!clean || clean.includes('Щодня') || clean.includes('Сьогодні') || clean.includes('Відкладено')) {
+    return true;
+  }
+  if (clean.includes('Пн–Пт') || clean.includes('Пн-Пт')) {
+    return jsDay >= 1 && jsDay <= 5;
+  }
+  const todayCode = JS_DAY_TO_UA[jsDay];
+  return clean.includes(todayCode);
+}
+
+function formatNowHHMM(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function buildInitialAlertsSnapshot(): AlertsSnapshot {
+  const map: Record<string, boolean> = {};
+  for (const o of UKRAINE_OBLASTS) {
+    map[o.nameUa] = o.isAlertDefault;
+  }
+  return {
+    oblastAlerts: map,
+    source: 'Cached Fallback',
+    updatedAt: '06:23:00',
+  };
+}
 
 export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [alarms, setAlarms] = useState<AlarmItem[]>(MOCK_INITIAL_ALARMS);
-  const [activeDays, setActiveDays] = useState<DayCode[]>(['Пн', 'Ср', 'Чт', 'Пт']);
-  const [activeConditions, setActiveConditions] = useState<ConditionKey[]>(['alert', 'rain']);
-  const [messages, setMessages] = useState<ChatMessage[]>(MOCK_INITIAL_MESSAGES);
-  const [settings, setSettings] = useState<AppSettingsState>(MOCK_INITIAL_SETTINGS);
+  const initial = useMemo(() => loadPersistedState(), []);
 
-  const currentRegion = MOCK_REGIONS[settings.regionIndex] ?? MOCK_REGIONS[0];
+  const [alarms, setAlarms] = useState<AlarmItem[]>(initial.alarms ?? MOCK_INITIAL_ALARMS);
+  const [activeDays, setActiveDays] = useState<DayCode[]>(initial.activeDays ?? ['Пн', 'Вт', 'Ср', 'Пт']);
+  const [activeConditions, setActiveConditions] = useState<ConditionKey[]>(
+    initial.activeConditions ?? ['alert', 'rain'],
+  );
+  const [messages, setMessages] = useState<ChatMessage[]>(initial.messages ?? MOCK_INITIAL_MESSAGES);
+  const [lessons, setLessons] = useState<LessonItem[]>(initial.lessons ?? MOCK_INITIAL_LESSONS);
+  const [settings, setSettings] = useState<AppSettingsState>(() => {
+    const merged = {
+      ...MOCK_INITIAL_SETTINGS,
+      ...(initial.settings ?? {}),
+    };
+    if (!merged.selectedLocation || !merged.selectedLocation.oblastShort) {
+      merged.selectedLocation = DEFAULT_SELECTED_LOCATION;
+    }
+    return merged;
+  });
+
+  const selectedLocation = settings.selectedLocation ?? DEFAULT_SELECTED_LOCATION;
+
+  const currentRegion: RegionOption = useMemo(() => {
+    const base = MOCK_REGIONS[settings.regionIndex] ?? MOCK_REGIONS[0];
+    const sub = formatLocationSubtitle(selectedLocation);
+    return {
+      ...base,
+      name: sub,
+      nameEn: sub,
+      oblastNameUa: selectedLocation.oblast,
+      shortSubtitle: sub,
+      lat: selectedLocation.lat,
+      lon: selectedLocation.lon,
+      startLonLat: [selectedLocation.lon, selectedLocation.lat],
+    };
+  }, [selectedLocation, settings.regionIndex]);
+
+  const [weather, setWeather] = useState<WeatherResult>({
+    temperatureC: 1,
+    temperatureLabel: currentRegion.temperature,
+    isRaining: false,
+    isFreezing: false,
+    timezone: 'Europe/Kyiv',
+    source: 'Fallback',
+    updatedAt: '06:23',
+  });
+  const [alertsSnapshot, setAlertsSnapshot] = useState<AlertsSnapshot>(buildInitialAlertsSnapshot);
+  const [routeSummary, setRouteSummary] = useState<RouteSummary>({
+    distanceKm: 3.4,
+    durationMin: 24,
+    profile: settings.transportProfile,
+    source: 'Offline Estimate',
+    geometryCoords: [currentRegion.startLonLat, [28.6368, 50.2442]],
+  });
+  const [isBotLoading, setIsBotLoading] = useState(false);
+  const [isRouteLoading, setIsRouteLoading] = useState(false);
+  const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
+  const [skippedNotice, setSkippedNotice] = useState<SkippedAlarmNotice | null>(null);
+  const triggeredMinuteKeysRef = useRef<Set<string>>(new Set());
+
+  // Розблоковуємо аудіо при першому кліку користувача, щоб будильник гарантовано заграв вчасно
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleUnlock = () => unlockAudioContext();
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
+
+  // Головна перевірка живих API тривоги та погоди для конкретної області перед дзвінком
+  const evaluateAndTriggerAlarm = useCallback(
+    async (alarm: AlarmItem) => {
+      const targetLat = alarm.lat ?? selectedLocation.lat;
+      const targetLon = alarm.lon ?? selectedLocation.lon;
+
+      const [freshAlerts, freshWeather] = await Promise.all([
+        fetchLiveUkraineAlerts(),
+        fetchLiveWeather(targetLat, targetLon),
+      ]);
+
+      const effectiveAlerts =
+        freshAlerts.source === 'Ubilling Live API' || alertsSnapshot.source !== 'Ubilling Live API'
+          ? freshAlerts
+          : alertsSnapshot;
+      if (freshAlerts.source === 'Ubilling Live API') {
+        setAlertsSnapshot(freshAlerts);
+      }
+
+      const effectiveWeather =
+        freshWeather.source === 'Open-Meteo Live' || weather.source !== 'Open-Meteo Live' ? freshWeather : weather;
+      if (
+        freshWeather.source === 'Open-Meteo Live' &&
+        targetLat === selectedLocation.lat &&
+        targetLon === selectedLocation.lon
+      ) {
+        setWeather(freshWeather);
+      }
+
+      const evaluation = evaluateAlarmConditions({
+        alarm,
+        alertsSnapshot: effectiveAlerts,
+        weather: effectiveWeather,
+        fallbackOblast: selectedLocation.oblast,
+        alertsEnabled: settings.alertsEnabled,
+        weatherEnabled: settings.weatherEnabled,
+      });
+
+      if (!evaluation.shouldRing) {
+        // Умова активна (тривога в області / дощ / мороз ≤ -5°C): НЕ скасовуємо, а переносимо на +5 хвилин!
+        stopAlarmLoop();
+        setRingingAlarm(null);
+        const postponedToTime = addMinutesToHHMM(alarm.time, 5);
+        setAlarms((prev) =>
+          prev.map((item) =>
+            item.id === alarm.id
+              ? {
+                  ...item,
+                  time: postponedToTime,
+                  enabled: true,
+                }
+              : item,
+          ),
+        );
+        setSkippedNotice({
+          alarm: { ...alarm, time: postponedToTime },
+          originalTime: alarm.time,
+          postponedToTime,
+          reasons: evaluation.reasons,
+          oblastName: evaluation.oblastName,
+          temperatureLabel: effectiveWeather.temperatureLabel,
+          timestamp: formatNowHHMM(new Date()),
+        });
+        showSilentSkippedNotification(alarm.time, postponedToTime, evaluation.reasons.join(' · '));
+        return;
+      }
+
+      setSkippedNotice(null);
+      setRingingAlarm(alarm);
+      startAlarmLoop(settings.melody, settings.vibrationEnabled);
+      showAlarmNotification(alarm.time, alarm.locationLabel ?? currentRegion.name);
+    },
+    [
+      alertsSnapshot,
+      currentRegion.name,
+      selectedLocation.lat,
+      selectedLocation.lon,
+      selectedLocation.oblast,
+      settings.alertsEnabled,
+      settings.melody,
+      settings.vibrationEnabled,
+      settings.weatherEnabled,
+      weather,
+    ],
+  );
+
+  // Реальний планувальник будильників (перевірка щосекунди за системним годинником)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const checkAlarms = () => {
+      if (ringingAlarm) return;
+      const now = new Date();
+      const nowHHMM = formatNowHHMM(now);
+      const datePrefix = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}_${nowHHMM}`;
+
+      const match = alarms.find((alarm) => {
+        if (!alarm.enabled) return false;
+        if (alarm.time !== nowHHMM) return false;
+        if (!doesAlarmMatchToday(alarm.days, now.getDay())) return false;
+        const triggerKey = `${alarm.id}_${datePrefix}`;
+        return !triggeredMinuteKeysRef.current.has(triggerKey);
+      });
+
+      if (match) {
+        const triggerKey = `${match.id}_${datePrefix}`;
+        triggeredMinuteKeysRef.current.add(triggerKey);
+        void evaluateAndTriggerAlarm(match);
+      }
+    };
+
+    checkAlarms();
+    const timerId = window.setInterval(checkAlarms, 1000);
+    return () => window.clearInterval(timerId);
+  }, [alarms, evaluateAndTriggerAlarm, ringingAlarm]);
+
+  useEffect(() => () => stopAlarmLoop(), []);
+
+  // Збереження стану в localStorage
+  useEffect(() => {
+    try {
+      const payload: PersistedState = {
+        alarms,
+        activeDays,
+        activeConditions,
+        messages,
+        lessons,
+        settings,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [alarms, activeDays, activeConditions, messages, lessons, settings]);
+
+  // Міжвкладкова синхронізація вибраної точки з Google Карти (/map-picker)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue) as PersistedState;
+          const nextLoc = parsed.settings?.selectedLocation;
+          if (nextLoc && nextLoc.oblastShort) {
+            setSettings((prev) => ({
+              ...prev,
+              activeTileId: 'location',
+              selectedLocation: nextLoc,
+            }));
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(LOCATION_SYNC_CHANNEL);
+      channel.onmessage = (msg: MessageEvent<{ type?: string; location?: SelectedLocation }>) => {
+        if (msg.data?.type === 'LOCATION_UPDATED' && msg.data.location) {
+          const nextLoc = msg.data.location;
+          setSettings((prev) => ({
+            ...prev,
+            activeTileId: 'location',
+            selectedLocation: nextLoc,
+          }));
+        }
+      };
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      channel?.close();
+    };
+  }, []);
+
+  const refreshLiveWeather = useCallback(async () => {
+    const res = await fetchLiveWeather(currentRegion.lat, currentRegion.lon);
+    setWeather(res);
+  }, [currentRegion.lat, currentRegion.lon]);
+
+  const refreshLiveAlerts = useCallback(async () => {
+    const snap = await fetchLiveUkraineAlerts();
+    setAlertsSnapshot(snap);
+  }, []);
+
+  const refreshRoute = useCallback(
+    async (profileOverride?: TransportProfile, keyOverride?: string, webhookOverride?: string) => {
+      setIsRouteLoading(true);
+      try {
+        const res = await fetchCommuteRoute({
+          startCoords: currentRegion.startLonLat,
+          profile: profileOverride ?? settings.transportProfile,
+          orsApiKey: keyOverride ?? settings.orsApiKey,
+          orsWebhookUrl: webhookOverride ?? settings.orsWebhookUrl,
+        });
+        setRouteSummary(res);
+      } finally {
+        setIsRouteLoading(false);
+      }
+    },
+    [currentRegion.startLonLat, settings.orsApiKey, settings.orsWebhookUrl, settings.transportProfile],
+  );
+
+  // Початкове та реактивне завантаження живих API (Open-Meteo, Alerts, Route)
+  useEffect(() => {
+    let active = true;
+    void fetchLiveWeather(currentRegion.lat, currentRegion.lon).then((res) => {
+      if (active) {
+        setWeather(res);
+      }
+    });
+    void fetchCommuteRoute({
+      startCoords: currentRegion.startLonLat,
+      profile: settings.transportProfile,
+      orsApiKey: settings.orsApiKey,
+      orsWebhookUrl: settings.orsWebhookUrl,
+    }).then((res) => {
+      if (active) {
+        setRouteSummary(res);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    currentRegion.lat,
+    currentRegion.lon,
+    currentRegion.startLonLat,
+    settings.orsApiKey,
+    settings.orsWebhookUrl,
+    settings.transportProfile,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    const pollAlerts = () => {
+      void fetchLiveUkraineAlerts().then((snap) => {
+        if (active) {
+          setAlertsSnapshot(snap);
+        }
+      });
+    };
+    pollAlerts();
+    const timerId = window.setInterval(pollAlerts, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timerId);
+    };
+  }, [selectedLocation.oblast]);
 
   const toggleAlarm = useCallback((id: string) => {
+    unlockAudioContext();
     setAlarms((prev) => prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item)));
   }, []);
+
+  const addAlarm = useCallback(
+    (time: string, label?: string, conditions?: ConditionKey[]) => {
+      unlockAudioContext();
+      requestBrowserNotifications();
+      const cleanTime = time.trim() || '07:30';
+      const chosenConditions = conditions ?? activeConditions;
+      const daysLabel = activeDays.length === 5 ? 'Пн–Пт' : activeDays.length > 0 ? activeDays.join(', ') : 'Щодня';
+      const locSubtitle = formatLocationSubtitle(selectedLocation);
+
+      setAlarms((prev) => [
+        {
+          id: `alarm-${Date.now()}`,
+          time: cleanTime,
+          label: label?.trim() || locSubtitle,
+          locationLabel: locSubtitle,
+          oblastNameUa: selectedLocation.oblast,
+          lat: selectedLocation.lat,
+          lon: selectedLocation.lon,
+          enabled: true,
+          conditions: [...chosenConditions],
+          days: daysLabel,
+        },
+        ...prev,
+      ]);
+    },
+    [activeConditions, activeDays, selectedLocation],
+  );
+
+  const deleteAlarm = useCallback((id: string) => {
+    setAlarms((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const dismissRingingAlarm = useCallback(() => {
+    stopAlarmLoop();
+    setRingingAlarm(null);
+  }, []);
+
+  const dismissSkippedNotice = useCallback(() => {
+    setSkippedNotice(null);
+  }, []);
+
+  const snoozeRingingAlarm = useCallback(
+    (minutes = 5) => {
+      stopAlarmLoop();
+      const target = new Date(Date.now() + minutes * 60_000);
+      const snoozeTime = formatNowHHMM(target);
+      const locSubtitle = ringingAlarm?.locationLabel || formatLocationSubtitle(selectedLocation);
+      const conds = ringingAlarm?.conditions ?? ['alert'];
+      setAlarms((prev) => [
+        {
+          id: `snooze-${Date.now()}`,
+          time: snoozeTime,
+          label: `Відкладено (+${minutes} хв)`,
+          locationLabel: locSubtitle,
+          oblastNameUa: ringingAlarm?.oblastNameUa ?? selectedLocation.oblast,
+          lat: ringingAlarm?.lat ?? selectedLocation.lat,
+          lon: ringingAlarm?.lon ?? selectedLocation.lon,
+          enabled: true,
+          conditions: [...conds],
+          days: `Відкладено (+${minutes} хв)`,
+        },
+        ...prev,
+      ]);
+      setRingingAlarm(null);
+    },
+    [ringingAlarm, selectedLocation],
+  );
+
+  const triggerTestAlarm = useCallback(
+    async (alarm?: AlarmItem) => {
+      unlockAudioContext();
+      const targetAlarm: AlarmItem = alarm ?? {
+        id: `test-${Date.now()}`,
+        time: formatNowHHMM(new Date()),
+        label: 'Тест будильника',
+        locationLabel: formatLocationSubtitle(selectedLocation),
+        oblastNameUa: selectedLocation.oblast,
+        lat: selectedLocation.lat,
+        lon: selectedLocation.lon,
+        enabled: true,
+        conditions: activeConditions,
+        days: 'Сьогодні',
+      };
+      await evaluateAndTriggerAlarm(targetAlarm);
+    },
+    [activeConditions, evaluateAndTriggerAlarm, selectedLocation],
+  );
 
   const toggleDay = useCallback((day: DayCode) => {
     setActiveDays((prev) => (prev.includes(day) ? prev.filter((item) => item !== day) : [...prev, day]));
@@ -56,88 +534,140 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setActiveConditions(['alert', 'rain']);
   }, []);
 
-  const applySmartAlarm = useCallback((chip: SmartAlarmChip) => {
-    setAlarms((prev) => {
-      const existing = prev.find((item) => item.time === chip.time);
-      if (existing) {
-        return prev.map((item) =>
-          item.time === chip.time ? { ...item, enabled: true, conditions: chip.conditions, days: chip.days } : item,
-        );
-      }
-      return [
-        {
-          id: `alarm-${chip.time.replace(':', '')}`,
-          time: chip.time,
-          enabled: true,
-          conditions: chip.conditions,
-          days: chip.days,
-        },
-        ...prev,
-      ];
-    });
-  }, []);
+  const applySmartAlarm = useCallback(
+    (chip: SmartAlarmChip) => {
+      const locSubtitle = formatLocationSubtitle(selectedLocation);
+      setAlarms((prev) => {
+        const existing = prev.find((item) => item.time === chip.time);
+        if (existing) {
+          return prev.map((item) =>
+            item.time === chip.time
+              ? {
+                  ...item,
+                  enabled: true,
+                  conditions: chip.conditions,
+                  days: chip.days,
+                  locationLabel: locSubtitle,
+                  oblastNameUa: selectedLocation.oblast,
+                  lat: selectedLocation.lat,
+                  lon: selectedLocation.lon,
+                }
+              : item,
+          );
+        }
+        return [
+          {
+            id: `alarm-${chip.time.replace(':', '')}-${Date.now()}`,
+            time: chip.time,
+            label: locSubtitle,
+            locationLabel: locSubtitle,
+            oblastNameUa: selectedLocation.oblast,
+            lat: selectedLocation.lat,
+            lon: selectedLocation.lon,
+            enabled: true,
+            conditions: chip.conditions,
+            days: chip.days,
+          },
+          ...prev,
+        ];
+      });
+    },
+    [selectedLocation],
+  );
 
   const sendBotPrompt = useCallback(
-    (rawText: string): { ok: boolean; error?: string } => {
+    async (rawText: string): Promise<{ ok: boolean; error?: string }> => {
       const trimmed = rawText.trim();
       if (!trimmed) {
         return {
           ok: false,
-          error: 'Введіть команду для ШІ-помічника (наприклад: «Постав будильник на 08:00»).',
-        };
-      }
-      if (trimmed.length < 3) {
-        return {
-          ok: false,
-          error: 'Команда занадто коротка. Вкажіть час або дію для будильника.',
+          error: 'Введіть повідомлення або запишіть голос для ШІ-помічника.',
         };
       }
 
-      const timeMatch = trimmed.match(TIME_PATTERN);
-      const parsedTime = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '07:30';
-
-      const nextConditions: ConditionKey[] = [];
-      const lower = trimmed.toLowerCase();
-      if (lower.includes('триво') || !lower.includes('без')) {
-        nextConditions.push('alert');
-      }
-      if (lower.includes('дощ') || lower.includes('погод')) {
-        nextConditions.push('rain');
-      }
-      if (lower.includes('мороз')) {
-        nextConditions.push('frost');
-      }
-      if (nextConditions.length === 0) {
-        nextConditions.push('alert');
-      }
-
-      const chip: SmartAlarmChip = {
-        time: parsedTime,
-        days: 'Пн–Пт',
-        conditions: nextConditions,
-      };
-
+      const nowTime = new Date().toLocaleTimeString('uk-UA', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
       const userMsg: ChatMessage = {
         id: `user-${Date.now()}`,
         sender: 'user',
         text: trimmed,
-        timestamp: '07:56',
+        timestamp: nowTime,
       };
+      const historySnapshot = messages.map((m) => ({ sender: m.sender, text: m.text }));
+      setMessages((prev) => [...prev, userMsg]);
+      setIsBotLoading(true);
 
-      const botMsg: ChatMessage = {
-        id: `bot-${Date.now() + 1}`,
-        sender: 'bot',
-        text: `Готово! Будильник ${parsedTime} (Пн–Пт) підготовлено для ${currentRegion.name}. Натисніть картку нижче, щоб застосувати.`,
-        timestamp: '07:56',
-        smartAlarmChip: chip,
-      };
+      const isRegionAlert = lookupOblastAlert(alertsSnapshot.oblastAlerts, selectedLocation.oblast);
 
-      setMessages((prev) => [...prev, userMsg, botMsg]);
-      applySmartAlarm(chip);
-      return { ok: true };
+      const locDateTime = formatLocationDateTime(weather.timezone, new Date());
+
+      try {
+        const reply = await askAiAssistant({
+          prompt: trimmed,
+          history: historySnapshot,
+          regionName: currentRegion.name,
+          currentDateTime: locDateTime.fullLabel,
+          currentTimeHHMM: locDateTime.timeHHMM,
+          temperatureLabel: weather.temperatureLabel,
+          isAlertActive: isRegionAlert,
+          routeMinutes: routeSummary.durationMin,
+          alarms,
+          geminiApiKey: settings.geminiApiKey,
+          n8nWebhookUrl: settings.n8nWebhookUrl,
+        });
+
+        const botMsg: ChatMessage = {
+          id: `bot-${Date.now() + 1}`,
+          sender: 'bot',
+          text: reply.text,
+          timestamp: nowTime,
+          providerBadge: reply.provider,
+          smartAlarmChip: reply.chip,
+        };
+        setMessages((prev) => [...prev, botMsg]);
+
+        if (reply.action?.type === 'delete') {
+          const targetTime = reply.action.time;
+          setAlarms((prev) => prev.filter((item) => item.time !== targetTime));
+        } else if (reply.action?.type === 'toggle') {
+          const targetTime = reply.action.time;
+          const nextEnabled = reply.action.enabled ?? false;
+          setAlarms((prev) =>
+            prev.map((item) => (item.time === targetTime ? { ...item, enabled: nextEnabled } : item)),
+          );
+        } else if (reply.chip) {
+          applySmartAlarm(reply.chip);
+        }
+
+        return { ok: true };
+      } finally {
+        setIsBotLoading(false);
+      }
     },
-    [applySmartAlarm, currentRegion.name],
+    [
+      alarms,
+      alertsSnapshot.oblastAlerts,
+      applySmartAlarm,
+      currentRegion.name,
+      messages,
+      routeSummary.durationMin,
+      selectedLocation.oblast,
+      settings.geminiApiKey,
+      settings.n8nWebhookUrl,
+      weather.temperatureLabel,
+      weather.timezone,
+    ],
   );
+
+  const addLesson = useCallback((lesson: Omit<LessonItem, 'id'>) => {
+    setLessons((prev) => [...prev, { ...lesson, id: `les-${Date.now()}` }]);
+  }, []);
+
+  const deleteLesson = useCallback((id: string) => {
+    setLessons((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const setGridDensity = useCallback((gridDensity: GridDensity) => {
     setSettings((prev) => ({ ...prev, gridDensity }));
@@ -147,24 +677,74 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setSettings((prev) => ({ ...prev, activeTileId }));
   }, []);
 
-  const cycleRegion = useCallback(() => {
+  const setSelectedLocation = useCallback((location: SelectedLocation) => {
     setSettings((prev) => ({
       ...prev,
       activeTileId: 'location',
-      regionIndex: (prev.regionIndex + 1) % MOCK_REGIONS.length,
+      selectedLocation: location,
     }));
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const ch = new BroadcastChannel(LOCATION_SYNC_CHANNEL);
+        ch.postMessage({ type: 'LOCATION_UPDATED', location });
+        ch.close();
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+    }
+  }, []);
+
+  const openMapPickerTab = useCallback(() => {
+    setSettings((prev) => ({ ...prev, activeTileId: 'location' }));
+    if (typeof window !== 'undefined') {
+      window.open('/map-picker', '_blank');
+    }
+  }, []);
+
+  const cycleRegion = useCallback(() => {
+    setSettings((prev) => {
+      const nextIndex = (prev.regionIndex + 1) % MOCK_REGIONS.length;
+      const preset = MOCK_REGIONS[nextIndex];
+      const parts = preset.shortSubtitle.split('·').map((s) => s.trim());
+      const nextLoc: SelectedLocation = {
+        oblast: preset.oblastNameUa,
+        oblastShort: parts[0] || preset.oblastNameUa,
+        raion: preset.name,
+        raionShort: parts[1] || preset.name,
+        settlement: preset.name,
+        lat: preset.lat,
+        lon: preset.lon,
+      };
+      return {
+        ...prev,
+        activeTileId: 'location',
+        regionIndex: nextIndex,
+        selectedLocation: nextLoc,
+      };
+    });
   }, []);
 
   const toggleSettingFlag = useCallback((key: 'alertsEnabled' | 'weatherEnabled' | 'vibrationEnabled') => {
-    setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+    setSettings((prev) => {
+      const nextVal = !prev[key];
+      if (key === 'vibrationEnabled' && nextVal && typeof navigator !== 'undefined') {
+        navigator.vibrate?.(80);
+      }
+      return { ...prev, [key]: nextVal };
+    });
   }, []);
 
   const cycleMelody = useCallback(() => {
-    setSettings((prev) => ({
-      ...prev,
-      activeTileId: 'melody',
-      melody: prev.melody === 'Тихий схід' ? 'М’який дзвін' : 'Тихий схід',
-    }));
+    setSettings((prev) => {
+      const nextMelody = prev.melody === 'Тихий схід' ? 'М’який дзвін' : 'Тихий схід';
+      playTestChime(nextMelody);
+      return {
+        ...prev,
+        activeTileId: 'melody',
+        melody: nextMelody,
+      };
+    });
   }, []);
 
   const toggleThemeLabel = useCallback(() => {
@@ -175,48 +755,132 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   }, []);
 
+  const toggleLanguage = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      activeTileId: 'theme',
+      language: prev.language === 'uk' ? 'en' : 'uk',
+    }));
+  }, []);
+
+  const updateApiConfig = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          AppSettingsState,
+          'orsApiKey' | 'orsWebhookUrl' | 'geminiApiKey' | 'voiceApiKey' | 'n8nWebhookUrl' | 'transportProfile'
+        >
+      >,
+    ) => {
+      setSettings((prev) => ({ ...prev, ...patch }));
+    },
+    [],
+  );
+
+  const resetAllLocalData = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+    setAlarms(MOCK_INITIAL_ALARMS);
+    setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
+    setActiveConditions(['alert', 'rain']);
+    setMessages(MOCK_INITIAL_MESSAGES);
+    setLessons(MOCK_INITIAL_LESSONS);
+    setSettings(MOCK_INITIAL_SETTINGS);
+  }, []);
+
   const value = useMemo(
     () => ({
       alarms,
       activeDays,
       activeConditions,
       messages,
+      lessons,
       settings,
       currentRegion,
+      selectedLocation,
+      weather,
+      alertsSnapshot,
+      routeSummary,
+      ringingAlarm,
+      skippedNotice,
+      isBotLoading,
+      isRouteLoading,
       toggleAlarm,
+      addAlarm,
+      deleteAlarm,
+      dismissRingingAlarm,
+      dismissSkippedNotice,
+      snoozeRingingAlarm,
+      triggerTestAlarm,
       toggleDay,
       shiftActiveDay,
       toggleCondition,
       resetConditions,
       applySmartAlarm,
       sendBotPrompt,
+      addLesson,
+      deleteLesson,
       setGridDensity,
       setActiveTile,
       cycleRegion,
+      setSelectedLocation,
+      openMapPickerTab,
       toggleSettingFlag,
       cycleMelody,
       toggleThemeLabel,
+      toggleLanguage,
+      updateApiConfig,
+      refreshLiveWeather,
+      refreshLiveAlerts,
+      refreshRoute,
+      resetAllLocalData,
     }),
     [
       alarms,
       activeDays,
       activeConditions,
       messages,
+      lessons,
       settings,
       currentRegion,
+      selectedLocation,
+      weather,
+      alertsSnapshot,
+      routeSummary,
+      ringingAlarm,
+      skippedNotice,
+      isBotLoading,
+      isRouteLoading,
       toggleAlarm,
+      addAlarm,
+      deleteAlarm,
+      dismissRingingAlarm,
+      dismissSkippedNotice,
+      snoozeRingingAlarm,
+      triggerTestAlarm,
       toggleDay,
       shiftActiveDay,
       toggleCondition,
       resetConditions,
       applySmartAlarm,
       sendBotPrompt,
+      addLesson,
+      deleteLesson,
       setGridDensity,
       setActiveTile,
       cycleRegion,
+      setSelectedLocation,
+      openMapPickerTab,
       toggleSettingFlag,
       cycleMelody,
       toggleThemeLabel,
+      toggleLanguage,
+      updateApiConfig,
+      refreshLiveWeather,
+      refreshLiveAlerts,
+      refreshRoute,
+      resetAllLocalData,
     ],
   );
 

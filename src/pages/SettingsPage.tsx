@@ -10,6 +10,10 @@ import tileTheme from '../assets/figma/tile-theme.svg';
 import tileVibration from '../assets/figma/tile-vibration.svg';
 import tileWeather from '../assets/figma/tile-weather.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
+import { getTranslations } from '../i18n/translations';
+import { lookupOblastAlert } from '../services/alertsApi';
+import { formatLocationSubtitle } from '../services/geocodingApi';
+import type { TransportProfile } from '../services/routeApi';
 import './SettingsPage.css';
 
 interface BentoTileConfig {
@@ -21,64 +25,92 @@ interface BentoTileConfig {
   onClick: () => void;
 }
 
+const PROFILE_CYCLE: TransportProfile[] = ['foot-walking', 'driving-car', 'cycling-regular'];
+const PROFILE_LABEL: Record<TransportProfile, string> = {
+  'foot-walking': 'Пішки',
+  'driving-car': 'Авто',
+  'cycling-regular': 'Вело',
+};
+
 const SettingsPage: React.FC = () => {
   const router = useIonRouter();
   const {
     settings,
-    currentRegion,
+    selectedLocation,
+    alertsSnapshot,
+    weather,
+    routeSummary,
     setGridDensity,
     setActiveTile,
-    cycleRegion,
+    openMapPickerTab,
     toggleSettingFlag,
     cycleMelody,
-    toggleThemeLabel,
+    toggleLanguage,
+    updateApiConfig,
+    refreshLiveWeather,
+    refreshLiveAlerts,
+    refreshRoute,
   } = useAlarmStore();
+
+  const t = getTranslations(settings.language);
+  const locationSubtitle = formatLocationSubtitle(selectedLocation);
+  const isRegionAlert = lookupOblastAlert(alertsSnapshot.oblastAlerts, selectedLocation.oblast);
+
+  const cycleTransportProfile = () => {
+    const idx = PROFILE_CYCLE.indexOf(settings.transportProfile);
+    const nextProfile = PROFILE_CYCLE[(idx + 1) % PROFILE_CYCLE.length];
+    setActiveTile('route');
+    updateApiConfig({ transportProfile: nextProfile });
+    void refreshRoute(nextProfile);
+  };
 
   const tiles: BentoTileConfig[] = [
     {
       id: 'location',
-      title: 'Локація',
-      subtitle: currentRegion.shortSubtitle,
+      title: t.settings.location,
+      subtitle: locationSubtitle,
       icon: tileLocation,
-      dotColor: currentRegion.hasActiveAlert ? 'red' : 'blue',
-      onClick: cycleRegion,
+      dotColor: isRegionAlert ? 'red' : 'blue',
+      onClick: openMapPickerTab,
     },
     {
       id: 'alerts',
-      title: 'Тривоги',
-      subtitle: settings.alertsEnabled ? 'Увімкнено' : 'Вимкнено',
+      title: t.settings.alerts,
+      subtitle: settings.alertsEnabled ? t.settings.enabled : t.settings.disabled,
       icon: tileAlerts,
       dotColor: settings.alertsEnabled ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('alerts');
         toggleSettingFlag('alertsEnabled');
+        void refreshLiveAlerts();
       },
     },
     {
       id: 'weather',
-      title: 'Погода',
-      subtitle: settings.weatherEnabled ? `${currentRegion.temperature} · Авто` : 'Вимкнено',
+      title: t.settings.weather,
+      subtitle: settings.weatherEnabled
+        ? `${weather.temperatureLabel} · ${weather.source === 'Open-Meteo Live' ? 'Live' : 'Авто'}`
+        : t.settings.disabled,
       icon: tileWeather,
       dotColor: settings.weatherEnabled ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('weather');
         toggleSettingFlag('weatherEnabled');
+        void refreshLiveWeather();
       },
     },
     {
-      id: 'schedule',
-      title: 'Розклад',
-      subtitle: 'Сайт ВНЗ',
+      id: 'route',
+      title: t.settings.routeOrs,
+      subtitle: `${routeSummary.durationMin} ${t.alarms.min} · ${PROFILE_LABEL[settings.transportProfile]}`,
       icon: tileSchedule,
-      onClick: () => {
-        setActiveTile('schedule');
-        router.push('/schedule');
-      },
+      dotColor: 'blue',
+      onClick: cycleTransportProfile,
     },
     {
       id: 'bot',
-      title: 'ШІ-бот',
-      subtitle: 'Голос + Фото',
+      title: t.settings.aiBot,
+      subtitle: 'Haiku 5.5 · Голос',
       icon: tileBot,
       dotColor: 'blue',
       onClick: () => {
@@ -88,15 +120,15 @@ const SettingsPage: React.FC = () => {
     },
     {
       id: 'melody',
-      title: 'Мелодія',
+      title: t.settings.melody,
       subtitle: settings.melody,
       icon: tileMelody,
       onClick: cycleMelody,
     },
     {
       id: 'vibration',
-      title: 'Вібрація',
-      subtitle: settings.vibrationEnabled ? 'Активна' : 'Вимкнена',
+      title: t.settings.vibration,
+      subtitle: settings.vibrationEnabled ? t.settings.active : t.settings.inactive,
       icon: tileVibration,
       dotColor: settings.vibrationEnabled ? 'blue' : undefined,
       onClick: () => {
@@ -106,10 +138,10 @@ const SettingsPage: React.FC = () => {
     },
     {
       id: 'theme',
-      title: 'Тема',
-      subtitle: settings.themeLabel,
+      title: t.settings.langTheme,
+      subtitle: `${settings.language.toUpperCase()} · ${settings.themeLabel}`,
       icon: tileTheme,
-      onClick: toggleThemeLabel,
+      onClick: toggleLanguage,
     },
   ];
 
@@ -117,20 +149,17 @@ const SettingsPage: React.FC = () => {
     <IonPage data-testid="settings-page">
       <IonContent fullscreen className="aa-settings-content">
         <div className="aa-settings-screen">
-          {/* Header with location status chip and 2x2 / 3x3 density toggle (Figma node 2:865) */}
+          {/* Header with Google Maps location picker chip and 2x2 / 3x3 density toggle */}
           <div className="aa-settings-header">
             <button
               className="aa-location-chip"
               data-testid="settings-location-chip"
-              onClick={cycleRegion}
+              onClick={openMapPickerTab}
+              title="Вибрати точку на Google Картах у новій вкладці"
               type="button"
             >
-              <span
-                className={`aa-status-dot ${
-                  currentRegion.hasActiveAlert ? 'aa-status-dot--red' : 'aa-status-dot--blue'
-                }`}
-              />
-              <span>{currentRegion.name}</span>
+              <span className={`aa-status-dot ${isRegionAlert ? 'aa-status-dot--red' : 'aa-status-dot--blue'}`} />
+              <span>{locationSubtitle}</span>
             </button>
 
             <div aria-label="Щільність сітки" className="aa-density-switch" role="group">
@@ -155,7 +184,7 @@ const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Bento Grid (Figma node 2:876 & 2:993) */}
+          {/* Bento Grid */}
           <div
             className={`aa-bento-grid ${settings.gridDensity === '2x2' ? 'aa-bento-grid--2x2' : 'aa-bento-grid--3x3'}`}
             data-testid="settings-bento-grid"

@@ -1,0 +1,251 @@
+.aa-gmap-page {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #e5e3df;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  user-select: none;
+}
+
+.aa-gmap-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.aa-gmap-canvas--dragging {
+  cursor: grabbing;
+}
+
+.aa-gmap-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  pointer-events: none;
+  max-width: none;
+}
+
+.aa-gmap-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  z-index: 5;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.35));
+  transition:
+    left 0.08s ease-out,
+    top 0.08s ease-out;
+}
+
+.aa-gmap-topbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.aa-gmap-search-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  pointer-events: auto;
+}
+
+.aa-gmap-search-form {
+  display: flex;
+  align-items: center;
+  background: #ffffff;
+  border-radius: 24px;
+  padding: 6px 8px 6px 16px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.18);
+  gap: 8px;
+}
+
+.aa-gmap-brand {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1a73e8;
+  white-space: nowrap;
+}
+
+.aa-gmap-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  font-size: 14px;
+  color: #0f172a;
+  background: transparent;
+}
+
+.aa-gmap-search-btn {
+  border: 0;
+  border-radius: 9999px;
+  background: #1a73e8;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.aa-gmap-results {
+  margin-top: 6px;
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
+  overflow: hidden;
+}
+
+.aa-gmap-result-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 1px solid #f1f5f9;
+  background: #ffffff;
+  font-size: 13px;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.aa-gmap-result-item:hover {
+  background: #f0f7ff;
+}
+
+.aa-gmap-layer-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.aa-gmap-pill-btn {
+  border: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aa-gmap-pill-btn--active {
+  background: #1a73e8;
+  color: #ffffff;
+}
+
+.aa-gmap-zoom-box {
+  position: absolute;
+  right: 16px;
+  bottom: 130px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.18);
+  overflow: hidden;
+}
+
+.aa-gmap-zoom-btn {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aa-gmap-zoom-btn + .aa-gmap-zoom-btn {
+  border-top: 1px solid #e2e8f0;
+}
+
+.aa-gmap-bottom-card {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: calc(100% - 28px);
+  max-width: 540px;
+  z-index: 10;
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 14px 18px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.aa-gmap-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.aa-gmap-status-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #16a34a;
+  background: #dcfce7;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  margin-bottom: 4px;
+}
+
+.aa-gmap-address-main {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aa-gmap-address-sub {
+  font-size: 12px;
+  color: #64748b;
+  margin: 2px 0 0;
+}
+
+.aa-gmap-confirm-btn {
+  border: 0;
+  border-radius: 14px;
+  background: #0099ff;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 11px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 153, 255, 0.3);
+}
