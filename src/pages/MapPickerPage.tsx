@@ -29,23 +29,98 @@ import './MapPickerPage.css';
 
 type GoogleLayerType = 'm' | 'y' | 'p';
 
-const LAYER_CONFIG: Record<GoogleLayerType, { label: string; url: string; attribution: string }> = {
+interface TileLayerSpec {
+  label: string;
+  primaryUrl: string;
+  primarySubdomains: string[];
+  primaryAttribution: string;
+  fallbackUrl: string;
+  fallbackSubdomains: string[];
+  fallbackAttribution: string;
+  maxZoom: number;
+}
+
+const LAYER_CONFIG: Record<GoogleLayerType, TileLayerSpec> = {
   m: {
     label: 'Карта',
-    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=uk',
-    attribution: '© Google Maps',
+    primaryUrl: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=uk',
+    primarySubdomains: ['0', '1', '2', '3'],
+    primaryAttribution: '© Google Maps',
+    fallbackUrl: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+    fallbackSubdomains: ['a', 'b', 'c', 'd'],
+    fallbackAttribution: '© OpenStreetMap · CARTO',
+    maxZoom: 20,
   },
   y: {
     label: 'Супутник',
-    url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=uk',
-    attribution: '© Google Satellite',
+    primaryUrl: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=uk',
+    primarySubdomains: ['0', '1', '2', '3'],
+    primaryAttribution: '© Google Satellite',
+    fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    fallbackSubdomains: ['a'],
+    fallbackAttribution: '© Esri World Imagery',
+    maxZoom: 19,
   },
   p: {
     label: 'Рельєф',
-    url: 'https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=uk',
-    attribution: '© Google Terrain',
+    primaryUrl: 'https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=uk',
+    primarySubdomains: ['0', '1', '2', '3'],
+    primaryAttribution: '© Google Terrain',
+    fallbackUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    fallbackSubdomains: ['a'],
+    fallbackAttribution: '© OpenStreetMap',
+    maxZoom: 19,
   },
 };
+
+const TRANSPARENT_TILE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+// Спеціальний шар Leaflet із referrerPolicy='no-referrer', щоб Google mt0..3 ніколи не відхиляв тайли через Referer
+class FastGoogleTileLayer extends L.TileLayer {
+  override createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
+    const tile = document.createElement('img');
+    tile.alt = '';
+    tile.setAttribute('role', 'presentation');
+    tile.referrerPolicy = 'no-referrer';
+    tile.decoding = 'async';
+
+    let settled = false;
+    tile.addEventListener(
+      'load',
+      () => {
+        if (settled) return;
+        settled = true;
+        done(undefined, tile);
+      },
+      { once: true },
+    );
+    tile.addEventListener(
+      'error',
+      () => {
+        if (settled) return;
+        settled = true;
+        tile.src = TRANSPARENT_TILE;
+        done(new Error('Tile failed to load'), tile);
+      },
+      { once: true },
+    );
+
+    tile.src = this.getTileUrl(coords);
+    return tile;
+  }
+}
+
+function createFastTileLayer(url: string, subdomains: string[], maxZoom: number): L.TileLayer {
+  return new FastGoogleTileLayer(url, {
+    subdomains,
+    maxZoom,
+    keepBuffer: 8,
+    updateWhenIdle: false,
+    updateWhenZooming: true,
+    updateInterval: 80,
+    errorTileUrl: TRANSPARENT_TILE,
+  });
+}
 
 function createPinIcon(): L.DivIcon {
   return L.divIcon({
@@ -75,6 +150,8 @@ const MapPickerPage: React.FC = () => {
   });
 
   const [layerType, setLayerType] = useState<GoogleLayerType>('m');
+  const [usingFallback, setUsingFallback] = useState(false);
+  const [isTilesLoading, setIsTilesLoading] = useState(true);
   const [pin, setPin] = useState({ lat: selectedLocation.lat, lon: selectedLocation.lon });
   const [pickedLoc, setPickedLoc] = useState<SelectedLocation>(selectedLocation);
   const [isGeocoding, setIsGeocoding] = useState(false);
@@ -102,7 +179,7 @@ const MapPickerPage: React.FC = () => {
       if (mapRef.current && typeof flyZoom === 'number') {
         mapRef.current.flyTo([clampedLat, normalizedLon], flyZoom, {
           animate: true,
-          duration: 0.7,
+          duration: 0.65,
         });
       }
 
@@ -122,7 +199,12 @@ const MapPickerPage: React.FC = () => {
     [setSelectedLocation],
   );
 
-  // Ініціалізація Leaflet-карти з плавним тачпад/коліщатко-зумом до курсора, інерцією та перетягуваним маркером
+  const applyCoordinatesRef = useRef(applyCoordinates);
+  useEffect(() => {
+    applyCoordinatesRef.current = applyCoordinates;
+  }, [applyCoordinates]);
+
+  // Одноразова ініціалізація Leaflet-карти (ніколи не перестворюється при змінах стану)
   useEffect(() => {
     const host = mapHostRef.current;
     if (!host || mapRef.current) return undefined;
@@ -137,10 +219,10 @@ const MapPickerPage: React.FC = () => {
         maxZoom: 20,
         zoomControl: false,
         attributionControl: false,
-        zoomSnap: 0.25,
-        zoomDelta: 0.5,
-        wheelPxPerZoomLevel: 120,
-        wheelDebounceTime: 40,
+        zoomSnap: 1,
+        zoomDelta: 1,
+        wheelPxPerZoomLevel: 100,
+        wheelDebounceTime: 50,
         scrollWheelZoom: true,
         doubleClickZoom: true,
         dragging: true,
@@ -153,14 +235,6 @@ const MapPickerPage: React.FC = () => {
         keyboard: true,
       });
 
-      const layer = L.tileLayer(LAYER_CONFIG.m.url, {
-        subdomains: ['0', '1', '2', '3'],
-        maxZoom: 20,
-        keepBuffer: 4,
-        updateWhenIdle: true,
-        updateWhenZooming: false,
-      }).addTo(map);
-
       const marker = L.marker([start.lat, start.lon], {
         draggable: true,
         icon: createPinIcon(),
@@ -169,17 +243,17 @@ const MapPickerPage: React.FC = () => {
 
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
-        void applyCoordinates(pos.lat, pos.lng);
+        void applyCoordinatesRef.current(pos.lat, pos.lng);
       });
 
-      // Розрізняємо одиночний клік (поставити точку) та подвійний клік (наближення, як у Google Картах)
+      // Одиночний клік ставить пін, подвійний клік плавно наближає (як у Google Картах)
       map.on('click', (ev: L.LeafletMouseEvent) => {
         if (clickTimerRef.current !== null) {
           window.clearTimeout(clickTimerRef.current);
         }
         clickTimerRef.current = window.setTimeout(() => {
           clickTimerRef.current = null;
-          void applyCoordinates(ev.latlng.lat, ev.latlng.lng);
+          void applyCoordinatesRef.current(ev.latlng.lat, ev.latlng.lng);
         }, 180);
       });
 
@@ -191,16 +265,29 @@ const MapPickerPage: React.FC = () => {
       });
 
       mapRef.current = map;
-      tileLayerRef.current = layer;
       markerRef.current = marker;
 
-      // Підлаштовуємо розмір після монтування, щоб не було сірих смуг
-      const rafId = window.requestAnimationFrame(() => {
-        map.invalidateSize(false);
-      });
+      const invalidate = () => {
+        map.invalidateSize({ animate: false, pan: false });
+      };
+
+      const rafId = window.requestAnimationFrame(invalidate);
+      const t1 = window.setTimeout(invalidate, 250);
+      const t2 = window.setTimeout(invalidate, 800);
+
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(invalidate);
+        ro.observe(host);
+      }
+      window.addEventListener('resize', invalidate);
 
       return () => {
         window.cancelAnimationFrame(rafId);
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+        if (ro) ro.disconnect();
+        window.removeEventListener('resize', invalidate);
         if (clickTimerRef.current !== null) {
           window.clearTimeout(clickTimerRef.current);
           clickTimerRef.current = null;
@@ -213,24 +300,92 @@ const MapPickerPage: React.FC = () => {
     } catch {
       return undefined;
     }
-  }, [applyCoordinates]);
+  }, []);
 
-  // Перемикання шару (Карта / Супутник / Рельєф) без скидання позиції чи зуму
+  // Єдиний менеджер шару тайлів: плавна зміна без миготіння + автоперемикання на швидкий резервний CDN при збої Google
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map) return undefined;
 
-    if (tileLayerRef.current) {
-      tileLayerRef.current.remove();
-    }
-    const nextLayer = L.tileLayer(LAYER_CONFIG[layerType].url, {
-      subdomains: ['0', '1', '2', '3'],
-      maxZoom: 20,
-      keepBuffer: 4,
-      updateWhenIdle: true,
-      updateWhenZooming: false,
-    }).addTo(map);
-    tileLayerRef.current = nextLayer;
+    const spec = LAYER_CONFIG[layerType];
+    let cancelled = false;
+    let loadedTilesCount = 0;
+    let errorTilesCount = 0;
+    let fallbackActive = false;
+
+    const previousLayer = tileLayerRef.current;
+    const primaryLayer = createFastTileLayer(spec.primaryUrl, spec.primarySubdomains, spec.maxZoom);
+    let activeLayer: L.TileLayer = primaryLayer;
+
+    const removePrevious = () => {
+      if (previousLayer && map.hasLayer(previousLayer)) {
+        previousLayer.remove();
+      }
+    };
+
+    const activateFallback = () => {
+      if (cancelled || fallbackActive) return;
+      fallbackActive = true;
+      setUsingFallback(true);
+      const fbLayer = createFastTileLayer(spec.fallbackUrl, spec.fallbackSubdomains, spec.maxZoom);
+      fbLayer.on('loading', () => {
+        if (!cancelled) setIsTilesLoading(true);
+      });
+      fbLayer.on('load', () => {
+        if (!cancelled) {
+          setIsTilesLoading(false);
+          removePrevious();
+        }
+      });
+      fbLayer.addTo(map);
+      if (map.hasLayer(primaryLayer)) {
+        primaryLayer.remove();
+      }
+      activeLayer = fbLayer;
+      tileLayerRef.current = fbLayer;
+    };
+
+    const cleanupTimer = window.setTimeout(removePrevious, 1400);
+    const stallTimer = window.setTimeout(() => {
+      if (!cancelled && loadedTilesCount === 0) {
+        activateFallback();
+      }
+    }, 3500);
+
+    primaryLayer.on('loading', () => {
+      if (!cancelled) setIsTilesLoading(true);
+    });
+    primaryLayer.on('tileload', () => {
+      loadedTilesCount += 1;
+      if (!cancelled && loadedTilesCount === 1) {
+        setUsingFallback(false);
+      }
+    });
+    primaryLayer.on('load', () => {
+      if (!cancelled) {
+        setIsTilesLoading(false);
+        removePrevious();
+      }
+    });
+    primaryLayer.on('tileerror', () => {
+      errorTilesCount += 1;
+      if (loadedTilesCount === 0 && errorTilesCount >= 4) {
+        activateFallback();
+      }
+    });
+
+    primaryLayer.addTo(map);
+    tileLayerRef.current = primaryLayer;
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(cleanupTimer);
+      window.clearTimeout(stallTimer);
+      // Якщо компонент розмонтовується, прибираємо поточний шар; при зміні layerType його плавно замінить новий ефект
+      if (!mapRef.current && map.hasLayer(activeLayer)) {
+        activeLayer.remove();
+      }
+    };
   }, [layerType]);
 
   // Живий автопошук із затримкою 350 мс під час введення
@@ -298,6 +453,13 @@ const MapPickerPage: React.FC = () => {
     mapRef.current?.zoomOut(1, { animate: true });
   };
 
+  const handleCenterOnPin = () => {
+    mapRef.current?.flyTo([pin.lat, pin.lon], Math.max(mapRef.current.getZoom(), 13), {
+      animate: true,
+      duration: 0.55,
+    });
+  };
+
   const handleMyLocation = () => {
     if (!navigator.geolocation) {
       setGeoNotice('Геолокація не підтримується вашим браузером');
@@ -326,8 +488,14 @@ const MapPickerPage: React.FC = () => {
     }, 150);
   };
 
+  const attributionText = usingFallback
+    ? LAYER_CONFIG[layerType].fallbackAttribution
+    : LAYER_CONFIG[layerType].primaryAttribution;
+
   return (
     <div className="aa-gmap-page" data-testid="map-picker-page">
+      {isTilesLoading && <div aria-hidden="true" className="aa-gmap-loading-bar" />}
+
       <div
         aria-label="Інтерактивна карта вибору локації"
         className="aa-gmap-canvas"
@@ -455,11 +623,16 @@ const MapPickerPage: React.FC = () => {
       </div>
 
       {/* Subtle Attribution */}
-      <div className="aa-gmap-attrib">{LAYER_CONFIG[layerType].attribution} · Leaflet</div>
+      <div className="aa-gmap-attrib">{attributionText} · Leaflet</div>
 
       {/* Bottom Selected Point Card */}
       <div className="aa-gmap-bottom-card" data-testid="map-selected-card">
-        <div className="aa-gmap-info">
+        <button
+          className="aa-gmap-info aa-gmap-info-btn"
+          onClick={handleCenterOnPin}
+          title="Повернути карту до вибраної точки"
+          type="button"
+        >
           <span className="aa-gmap-status-tag">
             <IonIcon aria-hidden="true" className="aa-gmap-status-icon" icon={checkmarkCircleOutline} />
             <span>
@@ -475,7 +648,7 @@ const MapPickerPage: React.FC = () => {
           <p className="aa-gmap-address-sub">
             {pickedLoc.oblast} · {pickedLoc.raion} ({pin.lat.toFixed(4)}, {pin.lon.toFixed(4)})
           </p>
-        </div>
+        </button>
 
         <button
           className="aa-gmap-confirm-btn"
