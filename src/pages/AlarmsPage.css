@@ -32,6 +32,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.aa-live-clock-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aa-live-clock-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--aa-primary);
+  flex-shrink: 0;
+}
+
 .aa-live-clock-tz {
   font-size: 10px;
   color: var(--aa-primary);
@@ -75,87 +89,141 @@
   fill: rgba(0, 153, 255, 0.14);
 }
 
-.aa-badge-btn {
+.aa-dial-anchor {
   position: absolute;
-  width: 22px;
-  height: 22px;
+  transform: translate(-50%, -50%);
   padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 3;
-}
-
-.aa-badge-img {
-  width: 22px;
-  height: 22px;
-  display: block;
-  pointer-events: none;
-}
-
-.aa-badge-outer-top {
-  left: 149px;
-  top: 13px;
-}
-
-.aa-badge-outer-right {
-  left: 285px;
-  top: 149px;
-}
-
-.aa-badge-outer-bottom {
-  left: 149px;
-  top: 285px;
-}
-
-.aa-badge-outer-left {
-  left: 13px;
-  top: 149px;
-}
-
-.aa-badge-inner-top {
-  left: 149px;
-  top: 49px;
-}
-
-.aa-badge-inner-right {
-  position: absolute;
-  left: 249px;
-  top: 149px;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
+  border: 2px solid #ffffff;
   border-radius: 9999px;
   background: var(--aa-primary);
   color: #ffffff;
   font-family: inherit;
-  font-size: 10px;
-  line-height: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.3px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 6px rgba(0, 153, 255, 0.28);
   cursor: pointer;
-  z-index: 3;
+  z-index: 4;
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+  -webkit-font-smoothing: antialiased;
+}
+
+.aa-dial-anchor--outer {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+}
+
+.aa-dial-anchor--inner {
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
+}
+
+.aa-dial-anchor:hover {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.aa-dial-anchor--selected-min {
+  background: #0f172a;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.aa-dial-anchor--selected-hour {
+  background: #0077cc;
+  box-shadow: 0 3px 10px rgba(0, 119, 204, 0.4);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.aa-dial-active-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
+  font-family: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.2px;
+  color: #ffffff;
+  z-index: 5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.aa-dial-active-pill--minute {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  background: #0f172a;
+  font-size: 11.5px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.34);
+}
+
+.aa-dial-active-pill--hour {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  background: #0077cc;
+  font-size: 10.5px;
+  box-shadow: 0 2px 8px rgba(0, 119, 204, 0.36);
+}
+
+.aa-badge-outer-top {
+  left: 160px;
+  top: 24px;
+}
+
+.aa-badge-outer-right {
+  left: 296px;
+  top: 160px;
+}
+
+.aa-badge-outer-bottom {
+  left: 160px;
+  top: 296px;
+}
+
+.aa-badge-outer-left {
+  left: 24px;
+  top: 160px;
+}
+
+.aa-badge-inner-top {
+  left: 160px;
+  top: 60px;
+}
+
+.aa-badge-inner-right {
+  left: 260px;
+  top: 160px;
 }
 
 .aa-badge-inner-bottom {
-  left: 149px;
-  top: 249px;
+  left: 160px;
+  top: 260px;
 }
 
 .aa-badge-inner-left {
-  left: 49px;
-  top: 149px;
+  left: 60px;
+  top: 160px;
 }
 
 .aa-center-readout {
   position: relative;
   z-index: 2;
+  max-width: 176px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -170,8 +238,8 @@
 .aa-clock-digits {
   display: flex;
   align-items: baseline;
-  font-size: 48px;
-  line-height: 48px;
+  font-size: 46px;
+  line-height: 46px;
   letter-spacing: -1.2px;
 }
 
@@ -185,20 +253,23 @@
 
 .aa-location-line {
   margin-top: 6px;
+  max-width: 172px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  line-height: 16.5px;
-  letter-spacing: -0.275px;
+  justify-content: center;
+  gap: 5px;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: -0.2px;
   color: var(--aa-text-secondary);
+  text-align: center;
 }
 
 .aa-location-line-btn {
   border: 0;
   background: transparent;
   padding: 2px 6px;
-  border-radius: 9999px;
+  border-radius: 10px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -247,8 +318,10 @@
 }
 
 .aa-add-fab-icon {
-  width: 20px;
-  height: 20px;
+  font-size: 24px;
+  width: 24px;
+  height: 24px;
+  color: #ffffff;
 }
 
 .aa-days-row {
@@ -266,7 +339,7 @@
   background: var(--aa-surface-slate);
   border: 1px solid var(--aa-border);
   color: var(--aa-text-muted);
-  font-size: 14px;
+  font-size: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -344,9 +417,35 @@
   background: var(--aa-primary);
 }
 
-.aa-condition-emoji {
-  font-size: 20px;
-  line-height: 28px;
+.aa-condition-icon-wrap {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aa-condition-icon-wrap--alert {
+  background: rgba(247, 33, 3, 0.1);
+  color: var(--aa-alert-red);
+}
+
+.aa-condition-icon-wrap--rain {
+  background: rgba(0, 153, 255, 0.1);
+  color: var(--aa-primary);
+}
+
+.aa-condition-icon-wrap--frost {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0284c7;
+}
+
+.aa-condition-icon {
+  font-size: 19px;
+  width: 19px;
+  height: 19px;
+  display: block;
 }
 
 .aa-condition-label {
@@ -428,12 +527,32 @@
   padding: 3px 7px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
-.aa-alarm-emoji {
-  font-size: 12px;
-  line-height: 12px;
+.aa-alarm-cond-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aa-alarm-cond-badge--alert {
+  color: var(--aa-alert-red);
+}
+
+.aa-alarm-cond-badge--rain {
+  color: var(--aa-primary);
+}
+
+.aa-alarm-cond-badge--frost {
+  color: #0284c7;
+}
+
+.aa-alarm-cond-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .aa-alarm-actions {
@@ -442,19 +561,36 @@
   gap: 8px;
 }
 
-.aa-delete-alarm-btn {
-  width: 22px;
-  height: 22px;
+.aa-alarm-icon-btn {
+  width: 28px;
+  height: 28px;
   border-radius: 9999px;
   border: 1px solid var(--aa-border);
   background: #ffffff;
-  color: var(--aa-text-muted);
-  font-size: 14px;
+  color: var(--aa-text-secondary);
+  font-size: 15px;
   line-height: 1;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  padding: 0;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.aa-alarm-icon-btn--ring:hover {
+  background: var(--aa-soft-tint);
+  border-color: var(--aa-border-chip);
+  color: var(--aa-primary);
+}
+
+.aa-alarm-icon-btn--delete:hover {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: var(--aa-alert-red);
 }
 
 .aa-ionic-toggle {

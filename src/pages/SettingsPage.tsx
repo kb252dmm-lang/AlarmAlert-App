@@ -1,14 +1,18 @@
-import { IonContent, IonPage, useIonRouter } from '@ionic/react';
+import { IonContent, IonIcon, IonPage, useIonRouter } from '@ionic/react';
+import {
+  bicycleOutline,
+  carOutline,
+  locationOutline,
+  musicalNotesOutline,
+  notificationsOutline,
+  pulseOutline,
+  rainyOutline,
+  sparklesOutline,
+  sunnyOutline,
+  walkOutline,
+} from 'ionicons/icons';
 import React from 'react';
 
-import tileAlerts from '../assets/figma/tile-alerts.svg';
-import tileBot from '../assets/figma/tile-bot.svg';
-import tileLocation from '../assets/figma/tile-location.svg';
-import tileMelody from '../assets/figma/tile-melody.svg';
-import tileSchedule from '../assets/figma/tile-schedule.svg';
-import tileTheme from '../assets/figma/tile-theme.svg';
-import tileVibration from '../assets/figma/tile-vibration.svg';
-import tileWeather from '../assets/figma/tile-weather.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
 import { getTranslations } from '../i18n/translations';
 import { lookupOblastAlert } from '../services/alertsApi';
@@ -21,6 +25,7 @@ interface BentoTileConfig {
   title: string;
   subtitle: string;
   icon: string;
+  accent?: 'primary' | 'danger' | 'amber' | 'sky' | 'muted';
   dotColor?: 'red' | 'blue';
   onClick: () => void;
 }
@@ -30,6 +35,11 @@ const PROFILE_LABEL: Record<TransportProfile, string> = {
   'foot-walking': 'Пішки',
   'driving-car': 'Авто',
   'cycling-regular': 'Вело',
+};
+const PROFILE_ICON: Record<TransportProfile, string> = {
+  'foot-walking': walkOutline,
+  'driving-car': carOutline,
+  'cycling-regular': bicycleOutline,
 };
 
 const SettingsPage: React.FC = () => {
@@ -69,7 +79,8 @@ const SettingsPage: React.FC = () => {
       id: 'location',
       title: t.settings.location,
       subtitle: locationSubtitle,
-      icon: tileLocation,
+      icon: locationOutline,
+      accent: isRegionAlert ? 'danger' : 'primary',
       dotColor: isRegionAlert ? 'red' : 'blue',
       onClick: openMapPickerTab,
     },
@@ -77,7 +88,8 @@ const SettingsPage: React.FC = () => {
       id: 'alerts',
       title: t.settings.alerts,
       subtitle: settings.alertsEnabled ? t.settings.enabled : t.settings.disabled,
-      icon: tileAlerts,
+      icon: notificationsOutline,
+      accent: settings.alertsEnabled ? 'danger' : 'muted',
       dotColor: settings.alertsEnabled ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('alerts');
@@ -91,7 +103,8 @@ const SettingsPage: React.FC = () => {
       subtitle: settings.weatherEnabled
         ? `${weather.temperatureLabel} · ${weather.source === 'Open-Meteo Live' ? 'Live' : 'Авто'}`
         : t.settings.disabled,
-      icon: tileWeather,
+      icon: rainyOutline,
+      accent: settings.weatherEnabled ? 'sky' : 'muted',
       dotColor: settings.weatherEnabled ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('weather');
@@ -103,7 +116,8 @@ const SettingsPage: React.FC = () => {
       id: 'route',
       title: t.settings.routeOrs,
       subtitle: `${routeSummary.durationMin} ${t.alarms.min} · ${PROFILE_LABEL[settings.transportProfile]}`,
-      icon: tileSchedule,
+      icon: PROFILE_ICON[settings.transportProfile],
+      accent: 'primary',
       dotColor: 'blue',
       onClick: cycleTransportProfile,
     },
@@ -111,7 +125,8 @@ const SettingsPage: React.FC = () => {
       id: 'bot',
       title: t.settings.aiBot,
       subtitle: 'Haiku 5.5 · Голос',
-      icon: tileBot,
+      icon: sparklesOutline,
+      accent: 'primary',
       dotColor: 'blue',
       onClick: () => {
         setActiveTile('bot');
@@ -122,14 +137,16 @@ const SettingsPage: React.FC = () => {
       id: 'melody',
       title: t.settings.melody,
       subtitle: settings.melody,
-      icon: tileMelody,
+      icon: musicalNotesOutline,
+      accent: 'primary',
       onClick: cycleMelody,
     },
     {
       id: 'vibration',
       title: t.settings.vibration,
       subtitle: settings.vibrationEnabled ? t.settings.active : t.settings.inactive,
-      icon: tileVibration,
+      icon: pulseOutline,
+      accent: settings.vibrationEnabled ? 'primary' : 'muted',
       dotColor: settings.vibrationEnabled ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('vibration');
@@ -140,7 +157,8 @@ const SettingsPage: React.FC = () => {
       id: 'theme',
       title: t.settings.langTheme,
       subtitle: `${settings.language.toUpperCase()} · ${settings.themeLabel}`,
-      icon: tileTheme,
+      icon: sunnyOutline,
+      accent: 'amber',
       onClick: toggleLanguage,
     },
   ];
@@ -200,7 +218,13 @@ const SettingsPage: React.FC = () => {
                   type="button"
                 >
                   <div className="aa-bento-top">
-                    <img alt="" className="aa-bento-icon" src={tile.icon} />
+                    <span
+                      className={`aa-bento-icon-wrap ${
+                        tile.accent && tile.accent !== 'primary' ? `aa-bento-icon-wrap--${tile.accent}` : ''
+                      }`}
+                    >
+                      <IonIcon aria-hidden="true" className="aa-bento-icon" icon={tile.icon} />
+                    </span>
                     {tile.dotColor && (
                       <span
                         className={`aa-status-dot ${

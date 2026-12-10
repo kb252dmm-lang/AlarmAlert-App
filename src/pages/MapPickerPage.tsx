@@ -1,4 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { IonIcon } from '@ionic/react';
+import {
+  addOutline,
+  checkmarkCircleOutline,
+  checkmarkOutline,
+  closeOutline,
+  globeOutline,
+  layersOutline,
+  locateOutline,
+  locationOutline,
+  mapOutline,
+  openOutline,
+  removeOutline,
+  searchOutline,
+} from 'ionicons/icons';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAlarmStore } from '../context/useAlarmStore';
 import {
@@ -10,218 +27,298 @@ import {
 } from '../services/geocodingApi';
 import './MapPickerPage.css';
 
-const MIN_ZOOM = 5;
-const MAX_ZOOM = 18;
+type GoogleLayerType = 'm' | 'y' | 'p';
 
-function lonToWorldX(lon: number, zoom: number): number {
-  const worldSize = 256 * Math.pow(2, zoom);
-  return ((lon + 180) / 360) * worldSize;
-}
+const LAYER_CONFIG: Record<GoogleLayerType, { label: string; url: string; attribution: string }> = {
+  m: {
+    label: 'Карта',
+    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=uk',
+    attribution: '© Google Maps',
+  },
+  y: {
+    label: 'Супутник',
+    url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=uk',
+    attribution: '© Google Satellite',
+  },
+  p: {
+    label: 'Рельєф',
+    url: 'https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=uk',
+    attribution: '© Google Terrain',
+  },
+};
 
-function latToWorldY(lat: number, zoom: number): number {
-  const clamped = Math.max(-85.0511, Math.min(85.0511, lat));
-  const sinLat = Math.sin((clamped * Math.PI) / 180);
-  const worldSize = 256 * Math.pow(2, zoom);
-  return (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldSize;
-}
-
-function worldXToLon(wx: number, zoom: number): number {
-  const worldSize = 256 * Math.pow(2, zoom);
-  const wrapped = ((wx % worldSize) + worldSize) % worldSize;
-  return (wrapped / worldSize) * 360 - 180;
-}
-
-function worldYToLat(wy: number, zoom: number): number {
-  const worldSize = 256 * Math.pow(2, zoom);
-  const clampedWy = Math.max(0, Math.min(worldSize, wy));
-  const n = Math.PI - (2 * Math.PI * clampedWy) / worldSize;
-  return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+function createPinIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'aa-leaflet-pin-wrap',
+    html: `<div class="aa-leaflet-pin" aria-hidden="true">
+      <div class="aa-leaflet-pin-head"><span class="aa-leaflet-pin-core"></span></div>
+      <div class="aa-leaflet-pin-shadow"></div>
+    </div>`,
+    iconSize: [34, 44],
+    iconAnchor: [17, 42],
+  });
 }
 
 const MapPickerPage: React.FC = () => {
   const { selectedLocation, setSelectedLocation } = useAlarmStore();
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [viewport, setViewport] = useState({ width: 1200, height: 800 });
-  const [zoom, setZoom] = useState(11);
-  const [layerType, setLayerType] = useState<'m' | 'y'>('m');
-  const [center, setCenter] = useState({ lat: selectedLocation.lat, lon: selectedLocation.lon });
+  const mapHostRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markerRef = useRef<L.Marker | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
+  const geocodeSeqRef = useRef<number>(0);
+  const searchSeqRef = useRef<number>(0);
+  const initialCoordsRef = useRef<{ lat: number; lon: number }>({
+    lat: selectedLocation.lat,
+    lon: selectedLocation.lon,
+  });
+
+  const [layerType, setLayerType] = useState<GoogleLayerType>('m');
   const [pin, setPin] = useState({ lat: selectedLocation.lat, lon: selectedLocation.lon });
   const [pickedLoc, setPickedLoc] = useState<SelectedLocation>(selectedLocation);
   const [isGeocoding, setIsGeocoding] = useState(false);
+  const [geoNotice, setGeoNotice] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchPlaceResult[]>([]);
-  const [isDragging, setIsDragging] = useState(false);
-
-  const dragStateRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    startCenterWx: number;
-    startCenterWy: number;
-    moved: boolean;
-  }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-    startCenterWx: 0,
-    startCenterWy: 0,
-    moved: false,
-  });
+  const [isSearching, setIsSearching] = useState(false);
 
   useEffect(() => {
-    document.title = 'Google Карти — Вибір точки локації';
+    document.title = 'Карта локації — AlarmAlert';
   }, []);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return undefined;
-    const updateSize = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setViewport({ width: rect.width, height: rect.height });
+  const applyCoordinates = useCallback(
+    async (lat: number, lon: number, flyZoom?: number) => {
+      const clampedLat = Math.max(-85, Math.min(85, lat));
+      const normalizedLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+
+      setPin({ lat: clampedLat, lon: normalizedLon });
+      setGeoNotice(null);
+
+      if (markerRef.current) {
+        markerRef.current.setLatLng([clampedLat, normalizedLon]);
       }
-    };
-    updateSize();
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(updateSize);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
-
-  const applyCoordinates = async (lat: number, lon: number, recenter = false) => {
-    setPin({ lat, lon });
-    if (recenter) {
-      setCenter({ lat, lon });
-    }
-    setIsGeocoding(true);
-    try {
-      const resolved = await reverseGeocodeUa(lat, lon);
-      setPickedLoc(resolved);
-      setSelectedLocation(resolved);
-    } finally {
-      setIsGeocoding(false);
-    }
-  };
-
-  const centerWx = lonToWorldX(center.lon, zoom);
-  const centerWy = latToWorldY(center.lat, zoom);
-  const topLeftWx = centerWx - viewport.width / 2;
-  const topLeftWy = centerWy - viewport.height / 2;
-
-  const tiles = useMemo(() => {
-    const maxTile = Math.pow(2, zoom);
-    const startX = Math.floor(topLeftWx / 256);
-    const endX = Math.floor((topLeftWx + viewport.width) / 256);
-    const startY = Math.floor(topLeftWy / 256);
-    const endY = Math.floor((topLeftWy + viewport.height) / 256);
-
-    const list: { key: string; url: string; left: number; top: number }[] = [];
-    for (let tx = startX; tx <= endX; tx += 1) {
-      for (let ty = startY; ty <= endY; ty += 1) {
-        if (ty < 0 || ty >= maxTile) continue;
-        const wrappedTx = ((tx % maxTile) + maxTile) % maxTile;
-        const hostIdx = Math.abs(tx + ty) % 4;
-        list.push({
-          key: `${zoom}-${tx}-${ty}-${layerType}`,
-          url: `https://mt${hostIdx}.google.com/vt/lyrs=${layerType}&x=${wrappedTx}&y=${ty}&z=${zoom}&hl=uk`,
-          left: Math.round(tx * 256 - topLeftWx),
-          top: Math.round(ty * 256 - topLeftWy),
+      if (mapRef.current && typeof flyZoom === 'number') {
+        mapRef.current.flyTo([clampedLat, normalizedLon], flyZoom, {
+          animate: true,
+          duration: 0.7,
         });
       }
-    }
-    return list;
-  }, [layerType, topLeftWx, topLeftWy, viewport.height, viewport.width, zoom]);
 
-  const pinLeft = lonToWorldX(pin.lon, zoom) - topLeftWx;
-  const pinTop = latToWorldY(pin.lat, zoom) - topLeftWy;
+      const seq = ++geocodeSeqRef.current;
+      setIsGeocoding(true);
+      try {
+        const resolved = await reverseGeocodeUa(clampedLat, normalizedLon);
+        if (seq !== geocodeSeqRef.current) return;
+        setPickedLoc(resolved);
+        setSelectedLocation(resolved);
+      } finally {
+        if (seq === geocodeSeqRef.current) {
+          setIsGeocoding(false);
+        }
+      }
+    },
+    [setSelectedLocation],
+  );
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStateRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      startCenterWx: centerWx,
-      startCenterWy: centerWy,
-      moved: false,
-    };
-  };
+  // Ініціалізація Leaflet-карти з плавним тачпад/коліщатко-зумом до курсора, інерцією та перетягуваним маркером
+  useEffect(() => {
+    const host = mapHostRef.current;
+    if (!host || mapRef.current) return undefined;
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = dragStateRef.current;
-    if (!st.active) return;
-    const dx = e.clientX - st.startX;
-    const dy = e.clientY - st.startY;
-    if (Math.hypot(dx, dy) > 5) {
-      st.moved = true;
-      setIsDragging(true);
-      const nextWx = st.startCenterWx - dx;
-      const nextWy = st.startCenterWy - dy;
-      setCenter({
-        lat: worldYToLat(nextWy, zoom),
-        lon: worldXToLon(nextWx, zoom),
+    let map: L.Map;
+    try {
+      const start = initialCoordsRef.current;
+      map = L.map(host, {
+        center: [start.lat, start.lon],
+        zoom: 12,
+        minZoom: 4,
+        maxZoom: 20,
+        zoomControl: false,
+        attributionControl: false,
+        zoomSnap: 0.25,
+        zoomDelta: 0.5,
+        wheelPxPerZoomLevel: 120,
+        wheelDebounceTime: 40,
+        scrollWheelZoom: true,
+        doubleClickZoom: true,
+        dragging: true,
+        inertia: true,
+        inertiaDeceleration: 3000,
+        inertiaMaxSpeed: 1800,
+        zoomAnimation: true,
+        fadeAnimation: true,
+        markerZoomAnimation: true,
+        keyboard: true,
       });
+
+      const layer = L.tileLayer(LAYER_CONFIG.m.url, {
+        subdomains: ['0', '1', '2', '3'],
+        maxZoom: 20,
+        keepBuffer: 4,
+        updateWhenIdle: true,
+        updateWhenZooming: false,
+      }).addTo(map);
+
+      const marker = L.marker([start.lat, start.lon], {
+        draggable: true,
+        icon: createPinIcon(),
+        autoPan: true,
+      }).addTo(map);
+
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        void applyCoordinates(pos.lat, pos.lng);
+      });
+
+      // Розрізняємо одиночний клік (поставити точку) та подвійний клік (наближення, як у Google Картах)
+      map.on('click', (ev: L.LeafletMouseEvent) => {
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current);
+        }
+        clickTimerRef.current = window.setTimeout(() => {
+          clickTimerRef.current = null;
+          void applyCoordinates(ev.latlng.lat, ev.latlng.lng);
+        }, 180);
+      });
+
+      map.on('dblclick', () => {
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+        }
+      });
+
+      mapRef.current = map;
+      tileLayerRef.current = layer;
+      markerRef.current = marker;
+
+      // Підлаштовуємо розмір після монтування, щоб не було сірих смуг
+      const rafId = window.requestAnimationFrame(() => {
+        map.invalidateSize(false);
+      });
+
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+        }
+        map.remove();
+        mapRef.current = null;
+        tileLayerRef.current = null;
+        markerRef.current = null;
+      };
+    } catch {
+      return undefined;
     }
-  };
+  }, [applyCoordinates]);
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = dragStateRef.current;
-    if (!st.active) return;
-    st.active = false;
-    setIsDragging(false);
+  // Перемикання шару (Карта / Супутник / Рельєф) без скидання позиції чи зуму
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
 
-    if (!st.moved && containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const offsetX = e.clientX - rect.left;
-      const offsetY = e.clientY - rect.top;
-      const clickedLat = worldYToLat(topLeftWy + offsetY, zoom);
-      const clickedLon = worldXToLon(topLeftWx + offsetX, zoom);
-      void applyCoordinates(clickedLat, clickedLon, false);
+    if (tileLayerRef.current) {
+      tileLayerRef.current.remove();
     }
-  };
+    const nextLayer = L.tileLayer(LAYER_CONFIG[layerType].url, {
+      subdomains: ['0', '1', '2', '3'],
+      maxZoom: 20,
+      keepBuffer: 4,
+      updateWhenIdle: true,
+      updateWhenZooming: false,
+    }).addTo(map);
+    tileLayerRef.current = nextLayer;
+  }, [layerType]);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 1 : -1;
-    setZoom((prev) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev + delta)));
-  };
+  // Живий автопошук із затримкою 350 мс під час введення
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      return undefined;
+    }
+
+    const seq = ++searchSeqRef.current;
+    const timer = window.setTimeout(() => {
+      setIsSearching(true);
+      void searchPlacesUa(trimmed)
+        .then((found) => {
+          if (seq === searchSeqRef.current) {
+            setResults(found);
+          }
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) {
+            setIsSearching(false);
+          }
+        });
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const found = await searchPlacesUa(query);
-    setResults(found);
-    if (found.length === 1) {
-      setResults([]);
-      setZoom(12);
-      await applyCoordinates(found[0].lat, found[0].lon, true);
+    const trimmed = query.trim();
+    if (!trimmed) return;
+
+    const seq = ++searchSeqRef.current;
+    setIsSearching(true);
+    try {
+      const found = await searchPlacesUa(trimmed);
+      if (seq !== searchSeqRef.current) return;
+      if (found.length > 0) {
+        setResults([]);
+        setQuery(found[0].displayName);
+        await applyCoordinates(found[0].lat, found[0].lon, 13);
+      } else {
+        setResults([]);
+      }
+    } finally {
+      if (seq === searchSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   };
 
   const handleSelectSearchResult = async (item: SearchPlaceResult) => {
+    searchSeqRef.current += 1;
     setResults([]);
     setQuery(item.displayName);
-    setZoom(12);
-    await applyCoordinates(item.lat, item.lon, true);
+    await applyCoordinates(item.lat, item.lon, 13);
+  };
+
+  const handleZoomIn = () => {
+    mapRef.current?.zoomIn(1, { animate: true });
+  };
+
+  const handleZoomOut = () => {
+    mapRef.current?.zoomOut(1, { animate: true });
   };
 
   const handleMyLocation = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      setZoom(13);
-      void applyCoordinates(pos.coords.latitude, pos.coords.longitude, true);
-    });
+    if (!navigator.geolocation) {
+      setGeoNotice('Геолокація не підтримується вашим браузером');
+      return;
+    }
+    setGeoNotice('Визначаємо ваше розташування...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoNotice(null);
+        void applyCoordinates(pos.coords.latitude, pos.coords.longitude, 14);
+      },
+      () => {
+        setGeoNotice('Доступ до геолокації заборонено — клікніть по карті вручну');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
   };
 
   const handleConfirmAndClose = () => {
     setSelectedLocation(pickedLoc);
     window.close();
-    // Якщо вкладка була відкрита напряму, повертаємо у Налаштування
     setTimeout(() => {
       if (!window.closed) {
         window.location.href = '/settings';
@@ -232,53 +329,48 @@ const MapPickerPage: React.FC = () => {
   return (
     <div className="aa-gmap-page" data-testid="map-picker-page">
       <div
-        aria-label="Інтерактивна карта Google"
-        className={`aa-gmap-canvas ${isDragging ? 'aa-gmap-canvas--dragging' : ''}`}
+        aria-label="Інтерактивна карта вибору локації"
+        className="aa-gmap-canvas"
         data-testid="map-picker-canvas"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
-        ref={containerRef}
-      >
-        {tiles.map((tile) => (
-          <img
-            alt=""
-            className="aa-gmap-tile"
-            draggable={false}
-            key={tile.key}
-            src={tile.url}
-            style={{ left: `${tile.left}px`, top: `${tile.top}px` }}
-          />
-        ))}
-
-        {/* Red Google Maps Pin */}
-        <div className="aa-gmap-pin" style={{ left: `${pinLeft}px`, top: `${pinTop}px` }}>
-          <svg fill="none" height="42" viewBox="0 0 32 42" width="32" xmlns="http://www.w3.org/2000/svg">
-            <path
-              d="M16 0C7.163 0 0 7.163 0 16C0 27.2 16 42 16 42C16 42 32 27.2 32 16C32 7.163 24.837 0 16 0Z"
-              fill="#EA4335"
-            />
-            <circle cx="16" cy="15.5" fill="#B31412" r="6" />
-          </svg>
-        </div>
-      </div>
+        ref={mapHostRef}
+      />
 
       {/* Top Search & Layer Controls */}
       <div className="aa-gmap-topbar">
         <div className="aa-gmap-search-wrap">
           <form className="aa-gmap-search-form" onSubmit={(e) => void handleSearchSubmit(e)}>
-            <span className="aa-gmap-brand">Google Карти</span>
+            <IonIcon aria-hidden="true" className="aa-gmap-search-lead-icon" icon={searchOutline} />
             <input
               className="aa-gmap-search-input"
               data-testid="map-search-input"
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Клікніть по карті або введіть місто / район..."
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setQuery(nextVal);
+                if (nextVal.trim().length < 2) {
+                  searchSeqRef.current += 1;
+                  setResults([]);
+                  setIsSearching(false);
+                }
+              }}
+              placeholder="Пошук міста, вулиці або клік по карті..."
               type="text"
               value={query}
             />
-            <button className="aa-gmap-search-btn" type="submit">
-              Знайти
+            {query && (
+              <button
+                aria-label="Очистити пошук"
+                className="aa-gmap-clear-btn"
+                onClick={() => {
+                  setQuery('');
+                  setResults([]);
+                }}
+                type="button"
+              >
+                <IonIcon aria-hidden="true" icon={closeOutline} />
+              </button>
+            )}
+            <button className="aa-gmap-search-btn" disabled={isSearching} type="submit">
+              {isSearching ? '...' : 'Знайти'}
             </button>
           </form>
 
@@ -291,7 +383,8 @@ const MapPickerPage: React.FC = () => {
                   onClick={() => void handleSelectSearchResult(item)}
                   type="button"
                 >
-                  📍 {item.displayName}
+                  <IonIcon aria-hidden="true" className="aa-gmap-result-icon" icon={locationOutline} />
+                  <span className="aa-gmap-result-text">{item.displayName}</span>
                 </button>
               ))}
             </div>
@@ -304,54 +397,77 @@ const MapPickerPage: React.FC = () => {
             onClick={() => setLayerType('m')}
             type="button"
           >
-            Карта
+            <IonIcon aria-hidden="true" className="aa-gmap-btn-icon" icon={mapOutline} />
+            <span>Карта</span>
           </button>
           <button
             className={`aa-gmap-pill-btn ${layerType === 'y' ? 'aa-gmap-pill-btn--active' : ''}`}
             onClick={() => setLayerType('y')}
             type="button"
           >
-            Супутник
+            <IonIcon aria-hidden="true" className="aa-gmap-btn-icon" icon={globeOutline} />
+            <span>Супутник</span>
+          </button>
+          <button
+            className={`aa-gmap-pill-btn ${layerType === 'p' ? 'aa-gmap-pill-btn--active' : ''}`}
+            onClick={() => setLayerType('p')}
+            type="button"
+          >
+            <IonIcon aria-hidden="true" className="aa-gmap-btn-icon" icon={layersOutline} />
+            <span>Рельєф</span>
           </button>
           <button className="aa-gmap-pill-btn" onClick={handleMyLocation} type="button">
-            📍 Моя точка
+            <IonIcon aria-hidden="true" className="aa-gmap-btn-icon" icon={locateOutline} />
+            <span>Моя точка</span>
           </button>
           <a
             className="aa-gmap-pill-btn"
-            href={`https://www.google.com/maps/@${pin.lat},${pin.lon},13z`}
+            href={`https://www.google.com/maps/@${pin.lat},${pin.lon},14z`}
             rel="noreferrer"
             target="_blank"
           >
-            google.com/maps ↗
+            <span>Google Maps</span>
+            <IonIcon aria-hidden="true" className="aa-gmap-btn-icon" icon={openOutline} />
           </a>
         </div>
       </div>
 
-      {/* Zoom Controls */}
-      <div className="aa-gmap-zoom-box">
+      {/* Right-side Zoom & Locate Controls (Google Maps layout) */}
+      <div className="aa-gmap-zoom-stack">
         <button
-          aria-label="Наблизити"
-          className="aa-gmap-zoom-btn"
-          onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + 1))}
+          aria-label="Моє розташування"
+          className="aa-gmap-locate-fab"
+          onClick={handleMyLocation}
+          title="Перейти до мого розташування"
           type="button"
         >
-          +
+          <IonIcon aria-hidden="true" icon={locateOutline} />
         </button>
-        <button
-          aria-label="Віддалити"
-          className="aa-gmap-zoom-btn"
-          onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z - 1))}
-          type="button"
-        >
-          −
-        </button>
+
+        <div className="aa-gmap-zoom-box">
+          <button aria-label="Наблизити" className="aa-gmap-zoom-btn" onClick={handleZoomIn} type="button">
+            <IonIcon aria-hidden="true" icon={addOutline} />
+          </button>
+          <button aria-label="Віддалити" className="aa-gmap-zoom-btn" onClick={handleZoomOut} type="button">
+            <IonIcon aria-hidden="true" icon={removeOutline} />
+          </button>
+        </div>
       </div>
+
+      {/* Subtle Attribution */}
+      <div className="aa-gmap-attrib">{LAYER_CONFIG[layerType].attribution} · Leaflet</div>
 
       {/* Bottom Selected Point Card */}
       <div className="aa-gmap-bottom-card" data-testid="map-selected-card">
         <div className="aa-gmap-info">
           <span className="aa-gmap-status-tag">
-            {isGeocoding ? 'Визначення області та району...' : '✓ Передано в AlarmAlert (Область · Район)'}
+            <IonIcon aria-hidden="true" className="aa-gmap-status-icon" icon={checkmarkCircleOutline} />
+            <span>
+              {geoNotice ??
+                (isGeocoding
+                  ? 'Визначення області та району...'
+                  : 'Передано в AlarmAlert · перетягніть пін або клікніть')}
+            </span>
           </span>
           <p className="aa-gmap-address-main" data-testid="map-selected-subtitle">
             {formatLocationSubtitle(pickedLoc)}
@@ -367,7 +483,8 @@ const MapPickerPage: React.FC = () => {
           onClick={handleConfirmAndClose}
           type="button"
         >
-          Вибрати точку ✓
+          <IonIcon aria-hidden="true" className="aa-gmap-confirm-icon" icon={checkmarkOutline} />
+          <span>Вибрати точку</span>
         </button>
       </div>
     </div>

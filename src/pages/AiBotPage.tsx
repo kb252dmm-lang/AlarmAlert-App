@@ -1,10 +1,17 @@
-import { IonContent, IonFooter, IonPage, useIonRouter } from '@ionic/react';
+import { IonContent, IonFooter, IonIcon, IonPage, useIonRouter } from '@ionic/react';
+import {
+  imageOutline,
+  micOutline,
+  rainyOutline,
+  send,
+  snowOutline,
+  sparkles,
+  stopOutline,
+  timeOutline,
+  warningOutline,
+} from 'ionicons/icons';
 import React, { useRef, useState } from 'react';
 
-import benderAvatar from '../assets/figma/bender-avatar.svg';
-import iconMicBtn from '../assets/figma/icon-mic-btn.svg';
-import iconPhotoWhite from '../assets/figma/icon-photo-white.svg';
-import iconSendBtn from '../assets/figma/icon-send-btn.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
 import type { ConditionKey, SmartAlarmChip } from '../data/mockAlarmData';
 import { getTranslations } from '../i18n/translations';
@@ -15,10 +22,10 @@ import {
 } from '../services/voiceApi';
 import './AiBotPage.css';
 
-const CONDITION_EMOJI: Record<ConditionKey, string> = {
-  alert: '🚨',
-  rain: '🌧️',
-  frost: '🥶',
+const CONDITION_ICON: Record<ConditionKey, string> = {
+  alert: warningOutline,
+  rain: rainyOutline,
+  frost: snowOutline,
 };
 
 const AiBotPage: React.FC = () => {
@@ -162,8 +169,8 @@ const AiBotPage: React.FC = () => {
         <div className="aa-bot-stream" data-testid="chat-stream">
           {messages.length === 0 && !isBotLoading && (
             <div className="aa-bot-empty" data-testid="chat-empty-state">
-              <div className="aa-bot-avatar-wrap">
-                <img alt="ШІ-бот" className="aa-bot-avatar" src={benderAvatar} />
+              <div className="aa-bot-avatar-wrap aa-bot-avatar-wrap--lg">
+                <IonIcon aria-hidden="true" className="aa-bot-avatar-icon aa-bot-avatar-icon--lg" icon={sparkles} />
               </div>
               <p className="aa-bot-empty-title">ШІ-помічник готовий до спілкування</p>
               <p className="aa-bot-empty-sub">
@@ -179,7 +186,7 @@ const AiBotPage: React.FC = () => {
                   {msg.attachment && (
                     <div className="aa-attachment-card">
                       <div className="aa-attachment-icon-box">
-                        <img alt="" className="aa-attachment-icon" src={iconPhotoWhite} />
+                        <IonIcon aria-hidden="true" className="aa-attachment-icon" icon={imageOutline} />
                       </div>
                       <div className="aa-attachment-meta">
                         <div className="aa-attachment-name">{msg.attachment.fileName}</div>
@@ -190,7 +197,7 @@ const AiBotPage: React.FC = () => {
 
                   {msg.voiceBadge && (
                     <div className="aa-voice-badge">
-                      <span>🎙</span>
+                      <IonIcon aria-hidden="true" className="aa-inline-icon" icon={micOutline} />
                       <span>{msg.voiceBadge}</span>
                     </div>
                   )}
@@ -202,7 +209,7 @@ const AiBotPage: React.FC = () => {
             ) : (
               <div className="aa-msg-row aa-msg-row--bot" key={msg.id}>
                 <div className="aa-bot-avatar-wrap">
-                  <img alt="ШІ-бот" className="aa-bot-avatar" src={benderAvatar} />
+                  <IonIcon aria-hidden="true" className="aa-bot-avatar-icon" icon={sparkles} />
                 </div>
                 <div className="aa-bubble-bot">
                   <div className="aa-bot-header">
@@ -223,8 +230,15 @@ const AiBotPage: React.FC = () => {
                       <span className="aa-chip-sep">·</span>
                       <span className="aa-chip-days">{msg.smartAlarmChip.days}</span>
                       <span className="aa-chip-sep">·</span>
-                      <span className="aa-chip-emojis">
-                        {msg.smartAlarmChip.conditions.map((c) => CONDITION_EMOJI[c]).join(' ')}
+                      <span className="aa-chip-icons">
+                        {msg.smartAlarmChip.conditions.map((c) => (
+                          <IonIcon
+                            aria-hidden="true"
+                            className={`aa-chip-cond-icon aa-chip-cond-icon--${c}`}
+                            icon={CONDITION_ICON[c]}
+                            key={c}
+                          />
+                        ))}
                       </span>
                     </button>
                   )}
@@ -237,9 +251,17 @@ const AiBotPage: React.FC = () => {
 
           {isBotLoading && <div className="aa-bot-thinking">{t.bot.thinking}</div>}
           {isRecording && (
-            <div className="aa-bot-thinking">🎙 Слухаю голос... Натисніть мікрофон ще раз, щоб надіслати.</div>
+            <div className="aa-bot-thinking aa-bot-thinking--icon">
+              <IonIcon aria-hidden="true" className="aa-inline-icon" icon={micOutline} />
+              <span>Слухаю голос... Натисніть мікрофон ще раз, щоб надіслати.</span>
+            </div>
           )}
-          {isTranscribing && <div className="aa-bot-thinking">⏳ Розпізнавання голосу...</div>}
+          {isTranscribing && (
+            <div className="aa-bot-thinking aa-bot-thinking--icon">
+              <IonIcon aria-hidden="true" className="aa-inline-icon" icon={timeOutline} />
+              <span>Розпізнавання голосу...</span>
+            </div>
+          )}
         </div>
       </IonContent>
 
@@ -282,17 +304,17 @@ const AiBotPage: React.FC = () => {
               title="Голосовий ввід"
               type="button"
             >
-              <img alt="" className="aa-action-icon" src={iconMicBtn} />
+              <IonIcon aria-hidden="true" className="aa-action-icon" icon={isRecording ? stopOutline : micOutline} />
             </button>
 
             <button
               aria-label="Надіслати"
-              className="aa-action-btn aa-action-btn--red"
+              className="aa-action-btn aa-action-btn--blue"
               data-testid="bot-send-btn"
               disabled={isBotLoading}
               type="submit"
             >
-              <img alt="" className="aa-action-icon aa-action-icon--send" src={iconSendBtn} />
+              <IonIcon aria-hidden="true" className="aa-action-icon" icon={send} />
             </button>
           </div>
         </form>

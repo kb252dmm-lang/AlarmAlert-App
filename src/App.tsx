@@ -1,16 +1,29 @@
-import { IonApp, IonLabel, IonRouterOutlet, IonTabBar, IonTabButton, IonTabs, setupIonicReact } from '@ionic/react';
+import {
+  IonApp,
+  IonIcon,
+  IonLabel,
+  IonRouterOutlet,
+  IonTabBar,
+  IonTabButton,
+  IonTabs,
+  setupIonicReact,
+} from '@ionic/react';
 import { IonReactRouter } from '@ionic/react-router';
+import {
+  alarm,
+  alarmOutline,
+  calendar,
+  calendarOutline,
+  notifications,
+  notificationsOutline,
+  settings as settingsIcon,
+  settingsOutline,
+  sparkles,
+  sparklesOutline,
+} from 'ionicons/icons';
 import React, { useState } from 'react';
 import { Navigate, Route } from 'react-router-dom';
 
-import tabAlarmActive from './assets/figma/tab-alarm-active.svg';
-import tabAlarm from './assets/figma/tab-alarm.svg';
-import tabAlerts from './assets/figma/tab-alerts.svg';
-import tabBotActive from './assets/figma/tab-bot-active.svg';
-import tabBot from './assets/figma/tab-bot.svg';
-import tabSchedule from './assets/figma/tab-schedule.svg';
-import tabSettingsActive from './assets/figma/tab-settings-active.svg';
-import tabSettings from './assets/figma/tab-settings.svg';
 import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
 import { useAlarmStore } from './context/useAlarmStore';
@@ -45,8 +58,18 @@ setupIonicReact({
   mode: 'ios',
 });
 
+function resolveInitialTab(): string {
+  if (typeof window === 'undefined') return 'alarms';
+  const path = window.location.pathname;
+  if (path.startsWith('/alerts')) return 'alerts';
+  if (path.startsWith('/rozklad') || path.startsWith('/schedule')) return 'schedule';
+  if (path.startsWith('/ai-bot')) return 'ai-bot';
+  if (path.startsWith('/settings')) return 'settings';
+  return 'alarms';
+}
+
 const AppShell: React.FC = () => {
-  const [selectedTab, setSelectedTab] = useState<string>('alarms');
+  const [selectedTab, setSelectedTab] = useState<string>(resolveInitialTab);
   const { settings } = useAlarmStore();
   const t = getTranslations(settings.language);
 
@@ -71,28 +94,44 @@ const AppShell: React.FC = () => {
         <IonTabBar className="aa-tab-bar" slot="bottom">
           <IonTabButton className="aa-tab-btn" href="/alarms" tab="alarms">
             <span className="aa-tab-icon-wrap">
-              <img alt="" className="aa-tab-icon" src={selectedTab === 'alarms' ? tabAlarmActive : tabAlarm} />
+              <IonIcon
+                aria-hidden="true"
+                className="aa-tab-icon"
+                icon={selectedTab === 'alarms' ? alarm : alarmOutline}
+              />
             </span>
             <IonLabel className="aa-tab-label">{t.tabs.alarms}</IonLabel>
           </IonTabButton>
 
           <IonTabButton className="aa-tab-btn" href="/alerts" tab="alerts">
             <span className="aa-tab-icon-wrap">
-              <img alt="" className="aa-tab-icon" src={tabAlerts} />
+              <IonIcon
+                aria-hidden="true"
+                className="aa-tab-icon"
+                icon={selectedTab === 'alerts' ? notifications : notificationsOutline}
+              />
             </span>
             <IonLabel className="aa-tab-label">{t.tabs.alerts}</IonLabel>
           </IonTabButton>
 
           <IonTabButton className="aa-tab-btn" href="/rozklad" tab="schedule">
             <span className="aa-tab-icon-wrap">
-              <img alt="" className="aa-tab-icon" src={tabSchedule} />
+              <IonIcon
+                aria-hidden="true"
+                className="aa-tab-icon"
+                icon={selectedTab === 'schedule' ? calendar : calendarOutline}
+              />
             </span>
             <IonLabel className="aa-tab-label">{t.tabs.schedule}</IonLabel>
           </IonTabButton>
 
           <IonTabButton className="aa-tab-btn" href="/ai-bot" tab="ai-bot">
             <span className="aa-tab-icon-wrap">
-              <img alt="" className="aa-tab-icon" src={selectedTab === 'ai-bot' ? tabBotActive : tabBot} />
+              <IonIcon
+                aria-hidden="true"
+                className="aa-tab-icon"
+                icon={selectedTab === 'ai-bot' ? sparkles : sparklesOutline}
+              />
               {selectedTab === 'ai-bot' && <span className="aa-tab-dot" />}
             </span>
             <IonLabel className="aa-tab-label">{t.tabs.aiBot}</IonLabel>
@@ -100,7 +139,11 @@ const AppShell: React.FC = () => {
 
           <IonTabButton className="aa-tab-btn" href="/settings" tab="settings">
             <span className="aa-tab-icon-wrap">
-              <img alt="" className="aa-tab-icon" src={selectedTab === 'settings' ? tabSettingsActive : tabSettings} />
+              <IonIcon
+                aria-hidden="true"
+                className="aa-tab-icon"
+                icon={selectedTab === 'settings' ? settingsIcon : settingsOutline}
+              />
             </span>
             <IonLabel className="aa-tab-label">{t.tabs.settings}</IonLabel>
           </IonTabButton>

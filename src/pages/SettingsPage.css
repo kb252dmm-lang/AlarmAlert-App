@@ -105,12 +105,47 @@
   width: 100%;
 }
 
+.aa-bento-icon-wrap {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(0, 153, 255, 0.1);
+  color: var(--aa-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.aa-bento-icon-wrap--danger {
+  background: rgba(247, 33, 3, 0.1);
+  color: var(--aa-alert-red);
+}
+
+.aa-bento-icon-wrap--sky {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0284c7;
+}
+
+.aa-bento-icon-wrap--amber {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+.aa-bento-icon-wrap--muted {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--aa-text-muted);
+}
+
 .aa-bento-icon {
-  width: 18px;
-  height: 18px;
+  font-size: 19px;
+  width: 19px;
+  height: 19px;
+  display: block;
 }
 
 .aa-bento-tile--active .aa-bento-icon {
+  font-size: 20px;
   width: 20px;
   height: 20px;
 }

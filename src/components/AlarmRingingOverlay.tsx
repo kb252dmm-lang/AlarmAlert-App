@@ -1,3 +1,13 @@
+import { IonIcon } from '@ionic/react';
+import {
+  alarmOutline,
+  checkmarkCircleOutline,
+  closeOutline,
+  rainyOutline,
+  shieldCheckmarkOutline,
+  snowOutline,
+  warningOutline,
+} from 'ionicons/icons';
 import React from 'react';
 
 import { useAlarmStore } from '../context/useAlarmStore';
@@ -6,10 +16,10 @@ import { lookupOblastAlert } from '../services/alertsApi';
 import { formatLocationSubtitle } from '../services/geocodingApi';
 import './AlarmRingingOverlay.css';
 
-const CONDITION_LABEL: Record<ConditionKey, string> = {
-  alert: '🚨 Тривога',
-  rain: '🌧️ Дощ',
-  frost: '🥶 Мороз',
+const CONDITION_META: Record<ConditionKey, { icon: string; label: string }> = {
+  alert: { icon: warningOutline, label: 'Тривога' },
+  rain: { icon: rainyOutline, label: 'Дощ' },
+  frost: { icon: snowOutline, label: 'Мороз' },
 };
 
 const AlarmRingingOverlay: React.FC = () => {
@@ -33,7 +43,7 @@ const AlarmRingingOverlay: React.FC = () => {
       <div aria-modal="true" className="aa-ring-backdrop" data-testid="alarm-ringing-overlay" role="dialog">
         <div className="aa-ring-card">
           <div aria-hidden="true" className="aa-ring-bell">
-            ⏰
+            <IonIcon className="aa-ring-bell-icon" icon={alarmOutline} />
           </div>
           <div className="aa-ring-label">Будильник дзвонить</div>
           <div className="aa-ring-time" data-testid="ringing-alarm-time">
@@ -45,11 +55,17 @@ const AlarmRingingOverlay: React.FC = () => {
 
           <div className="aa-ring-badges">
             <span className={`aa-ring-pill ${isAlert ? 'aa-ring-pill--alert' : ''}`}>
-              {isAlert ? '🚨 Повітряна тривога' : '✓ Тривоги немає'}
+              <IonIcon
+                aria-hidden="true"
+                className="aa-ring-pill-icon"
+                icon={isAlert ? warningOutline : checkmarkCircleOutline}
+              />
+              <span>{isAlert ? 'Повітряна тривога' : 'Тривоги немає'}</span>
             </span>
             {ringingAlarm.conditions.map((cond) => (
               <span className="aa-ring-pill" key={cond}>
-                {CONDITION_LABEL[cond]}
+                <IonIcon aria-hidden="true" className="aa-ring-pill-icon" icon={CONDITION_META[cond].icon} />
+                <span>{CONDITION_META[cond].label}</span>
               </span>
             ))}
           </div>
@@ -84,7 +100,10 @@ const AlarmRingingOverlay: React.FC = () => {
       <div className="aa-skip-toast">
         <div className="aa-skip-toast-body">
           <div className="aa-skip-toast-title">
-            🛡️ Будильник {skippedNotice.originalTime} перенесено на {skippedNotice.postponedToTime} (+5 хв)
+            <IonIcon aria-hidden="true" className="aa-skip-toast-icon" icon={shieldCheckmarkOutline} />
+            <span>
+              Будильник {skippedNotice.originalTime} перенесено на {skippedNotice.postponedToTime} (+5 хв)
+            </span>
           </div>
           <div className="aa-skip-toast-sub">
             {skippedNotice.reasons.join(' · ')} — {skippedNotice.oblastName} ({skippedNotice.temperatureLabel})
@@ -97,7 +116,7 @@ const AlarmRingingOverlay: React.FC = () => {
           onClick={dismissSkippedNotice}
           type="button"
         >
-          ×
+          <IonIcon aria-hidden="true" icon={closeOutline} />
         </button>
       </div>
     </div>

@@ -1,14 +1,17 @@
-import { IonContent, IonFabButton, IonPage, IonToggle, useIonRouter } from '@ionic/react';
+import { IonContent, IonFabButton, IonIcon, IonPage, IonToggle, useIonRouter } from '@ionic/react';
+import {
+  addOutline,
+  chevronBackOutline,
+  chevronForwardOutline,
+  closeOutline,
+  notificationsOutline,
+  rainy,
+  snow,
+  timeOutline,
+  warning,
+} from 'ionicons/icons';
 import React, { useEffect, useRef, useState } from 'react';
 
-import badge12 from '../assets/figma/badge-12.svg';
-import badge15 from '../assets/figma/badge-15.svg';
-import badge18 from '../assets/figma/badge-18.svg';
-import badge24 from '../assets/figma/badge-24.svg';
-import badge30 from '../assets/figma/badge-30.svg';
-import badge45 from '../assets/figma/badge-45.svg';
-import badge60 from '../assets/figma/badge-60.svg';
-import iconPlus from '../assets/figma/icon-plus.svg';
 import { useAlarmStore } from '../context/useAlarmStore';
 import { WEEK_DAYS, type ConditionKey } from '../data/mockAlarmData';
 import { getTranslations } from '../i18n/translations';
@@ -17,10 +20,16 @@ import { formatLocationSubtitle } from '../services/geocodingApi';
 import { formatLocationDateTime } from '../services/weatherApi';
 import './AlarmsPage.css';
 
-const CONDITION_EMOJI: Record<ConditionKey, string> = {
-  alert: '🚨',
-  rain: '🌧️',
-  frost: '🥶',
+const CONDITION_ICON: Record<ConditionKey, string> = {
+  alert: warning,
+  rain: rainy,
+  frost: snow,
+};
+
+const CONDITION_ARIA: Record<ConditionKey, string> = {
+  alert: 'При тривозі',
+  rain: 'Якщо дощ',
+  frost: 'Мороз',
 };
 
 const DIAL_CENTER = 160;
@@ -97,8 +106,6 @@ const AlarmsPage: React.FC = () => {
 
   const activeHourPt = polarPoint(INNER_HOUR_RADIUS, dialHour, 24);
   const activeMinPt = polarPoint(OUTER_MINUTE_RADIUS, dialMinute, 60);
-  const minPillPt = polarPoint(120, dialMinute, 60);
-  const hourPillPt = polarPoint(114, dialHour, 24);
 
   const updateFromSvgPoint = (clientX: number, clientY: number, forcedRing?: 'hour' | 'minute' | null) => {
     const svg = svgRef.current;
@@ -172,9 +179,12 @@ const AlarmsPage: React.FC = () => {
         <div className="aa-screen aa-alarms-screen">
           {/* Точний живий час і дата для вибраної точки на Google Maps */}
           <div className="aa-live-clock-bar" data-testid="location-live-clock">
-            <span>
-              🕒 {liveClock.dateShort}
-              {liveClock.weekdayUa ? ` (${liveClock.weekdayUa})` : ''} · <strong>{liveClock.timeHHMMSS}</strong>
+            <span className="aa-live-clock-left">
+              <IonIcon aria-hidden="true" className="aa-live-clock-icon" icon={timeOutline} />
+              <span>
+                {liveClock.dateShort}
+                {liveClock.weekdayUa ? ` (${liveClock.weekdayUa})` : ''} · <strong>{liveClock.timeHHMMSS}</strong>
+              </span>
             </span>
             <span className="aa-live-clock-tz">{liveClock.timezone}</span>
           </div>
@@ -273,88 +283,90 @@ const AlarmsPage: React.FC = () => {
                     </g>
                   );
                 })}
-
-                {/* Підпис вибраної години біля активної точки (якщо не 0/6/12/18) */}
-                {dialHour % 6 !== 0 && (
-                  <g pointerEvents="none">
-                    <rect fill="#0099FF" height="12" rx="6" width="20" x={hourPillPt.x - 10} y={hourPillPt.y - 6} />
-                    <text
-                      dominantBaseline="central"
-                      fill="#FFFFFF"
-                      fontSize="8"
-                      fontWeight="700"
-                      textAnchor="middle"
-                      x={hourPillPt.x}
-                      y={hourPillPt.y}
-                    >
-                      {hourStr}
-                    </text>
-                  </g>
-                )}
-
-                {/* Динамічний темний бейдж вибраної хвилини (як у Figma indicator-23) */}
-                <g pointerEvents="none">
-                  <rect fill="#0F172A" height="12" rx="6" width="22" x={minPillPt.x - 11} y={minPillPt.y - 6} />
-                  <text
-                    dominantBaseline="central"
-                    fill="#FFFFFF"
-                    fontSize="8"
-                    fontWeight="700"
-                    textAnchor="middle"
-                    x={minPillPt.x}
-                    y={minPillPt.y}
-                  >
-                    {minuteStr}
-                  </text>
-                </g>
               </svg>
 
-              {/* Клікабельні опорні позначки хвилин (60/00, 15, 30, 45) */}
+              {/* Динамічний чіткий бейдж вибраної години (коли не на опорній позначці 0/6/12/18) */}
+              {dialHour % 6 !== 0 && (
+                <div
+                  aria-hidden="true"
+                  className="aa-dial-active-pill aa-dial-active-pill--hour"
+                  data-testid="dial-active-hour-pill"
+                  style={{ left: `${activeHourPt.x}px`, top: `${activeHourPt.y}px` }}
+                >
+                  {hourStr}
+                </div>
+              )}
+
+              {/* Динамічний чіткий бейдж вибраної хвилини (наприклад 23) */}
+              {dialMinute % 15 !== 0 && (
+                <div
+                  aria-hidden="true"
+                  className="aa-dial-active-pill aa-dial-active-pill--minute"
+                  data-testid="dial-active-minute-pill"
+                  style={{ left: `${activeMinPt.x}px`, top: `${activeMinPt.y}px` }}
+                >
+                  {minuteStr}
+                </div>
+              )}
+
+              {/* Клікабельні чіткі опорні позначки хвилин (60/00, 15, 30, 45) */}
               <button
                 aria-label="00 хвилин"
-                className="aa-badge-btn aa-badge-outer-top"
+                className={`aa-dial-anchor aa-dial-anchor--outer aa-badge-outer-top ${
+                  dialMinute === 0 ? 'aa-dial-anchor--selected-min' : ''
+                }`}
                 onClick={() => setDialMinute(0)}
                 type="button"
               >
-                <img alt="60" className="aa-badge-img" src={badge60} />
+                60
               </button>
               <button
                 aria-label="15 хвилин"
-                className="aa-badge-btn aa-badge-outer-right"
+                className={`aa-dial-anchor aa-dial-anchor--outer aa-badge-outer-right ${
+                  dialMinute === 15 ? 'aa-dial-anchor--selected-min' : ''
+                }`}
                 onClick={() => setDialMinute(15)}
                 type="button"
               >
-                <img alt="15" className="aa-badge-img" src={badge15} />
+                15
               </button>
               <button
                 aria-label="30 хвилин"
-                className="aa-badge-btn aa-badge-outer-bottom"
+                className={`aa-dial-anchor aa-dial-anchor--outer aa-badge-outer-bottom ${
+                  dialMinute === 30 ? 'aa-dial-anchor--selected-min' : ''
+                }`}
                 onClick={() => setDialMinute(30)}
                 type="button"
               >
-                <img alt="30" className="aa-badge-img" src={badge30} />
+                30
               </button>
               <button
                 aria-label="45 хвилин"
-                className="aa-badge-btn aa-badge-outer-left"
+                className={`aa-dial-anchor aa-dial-anchor--outer aa-badge-outer-left ${
+                  dialMinute === 45 ? 'aa-dial-anchor--selected-min' : ''
+                }`}
                 onClick={() => setDialMinute(45)}
                 type="button"
               >
-                <img alt="45" className="aa-badge-img" src={badge45} />
+                45
               </button>
 
-              {/* Клікабельні опорні позначки годин (24/00, 6, 12, 18) */}
+              {/* Клікабельні чіткі опорні позначки годин (24/00, 6, 12, 18) */}
               <button
                 aria-label="00 годин"
-                className="aa-badge-btn aa-badge-inner-top"
+                className={`aa-dial-anchor aa-dial-anchor--inner aa-badge-inner-top ${
+                  dialHour === 0 ? 'aa-dial-anchor--selected-hour' : ''
+                }`}
                 onClick={() => setDialHour(0)}
                 type="button"
               >
-                <img alt="24" className="aa-badge-img" src={badge24} />
+                24
               </button>
               <button
                 aria-label="06 годин"
-                className="aa-badge-inner-right"
+                className={`aa-dial-anchor aa-dial-anchor--inner aa-badge-inner-right ${
+                  dialHour === 6 ? 'aa-dial-anchor--selected-hour' : ''
+                }`}
                 onClick={() => setDialHour(6)}
                 type="button"
               >
@@ -362,19 +374,23 @@ const AlarmsPage: React.FC = () => {
               </button>
               <button
                 aria-label="12 годин"
-                className="aa-badge-btn aa-badge-inner-bottom"
+                className={`aa-dial-anchor aa-dial-anchor--inner aa-badge-inner-bottom ${
+                  dialHour === 12 ? 'aa-dial-anchor--selected-hour' : ''
+                }`}
                 onClick={() => setDialHour(12)}
                 type="button"
               >
-                <img alt="12" className="aa-badge-img" src={badge12} />
+                12
               </button>
               <button
                 aria-label="18 годин"
-                className="aa-badge-btn aa-badge-inner-left"
+                className={`aa-dial-anchor aa-dial-anchor--inner aa-badge-inner-left ${
+                  dialHour === 18 ? 'aa-dial-anchor--selected-hour' : ''
+                }`}
                 onClick={() => setDialHour(18)}
                 type="button"
               >
-                <img alt="18" className="aa-badge-img" src={badge18} />
+                18
               </button>
 
               <div className="aa-center-readout">
@@ -420,11 +436,11 @@ const AlarmsPage: React.FC = () => {
               data-testid="add-alarm-fab"
               onClick={handleInstantAddAlarm}
             >
-              <img alt="" className="aa-add-fab-icon" src={iconPlus} />
+              <IonIcon aria-hidden="true" className="aa-add-fab-icon" icon={addOutline} />
             </IonFabButton>
           </div>
 
-          {/* 2. 7-Day Carousel Slider (Пн–Нд, 5 видимих кнопок + гортання стрілками ‹ ›) */}
+          {/* 2. 7-Day Carousel Slider (Пн–Нд, 5 видимих кнопок + гортання стрілками) */}
           <div className="aa-days-row">
             <button
               aria-label="Попередній день"
@@ -433,7 +449,7 @@ const AlarmsPage: React.FC = () => {
               onClick={() => scrollDays(-1)}
               type="button"
             >
-              ‹
+              <IonIcon aria-hidden="true" icon={chevronBackOutline} />
             </button>
 
             <div className="aa-days-pills">
@@ -461,7 +477,7 @@ const AlarmsPage: React.FC = () => {
               onClick={() => scrollDays(1)}
               type="button"
             >
-              ›
+              <IonIcon aria-hidden="true" icon={chevronForwardOutline} />
             </button>
           </div>
 
@@ -475,7 +491,9 @@ const AlarmsPage: React.FC = () => {
               type="button"
             >
               {activeConditions.includes('alert') && <span className="aa-tile-dot" />}
-              <span className="aa-condition-emoji">🚨</span>
+              <span className="aa-condition-icon-wrap aa-condition-icon-wrap--alert">
+                <IonIcon aria-hidden="true" className="aa-condition-icon" icon={warning} />
+              </span>
               <span className="aa-condition-label">{t.alarms.condAlert}</span>
             </button>
 
@@ -487,7 +505,9 @@ const AlarmsPage: React.FC = () => {
               type="button"
             >
               {activeConditions.includes('rain') && <span className="aa-tile-dot" />}
-              <span className="aa-condition-emoji">🌧️</span>
+              <span className="aa-condition-icon-wrap aa-condition-icon-wrap--rain">
+                <IonIcon aria-hidden="true" className="aa-condition-icon" icon={rainy} />
+              </span>
               <span className="aa-condition-label">{t.alarms.condRain}</span>
             </button>
 
@@ -499,7 +519,9 @@ const AlarmsPage: React.FC = () => {
               type="button"
             >
               {activeConditions.includes('frost') && <span className="aa-tile-dot" />}
-              <span className="aa-condition-emoji">🥶</span>
+              <span className="aa-condition-icon-wrap aa-condition-icon-wrap--frost">
+                <IonIcon aria-hidden="true" className="aa-condition-icon" icon={snow} />
+              </span>
               <span className="aa-condition-label">{t.alarms.condFrost}</span>
             </button>
           </div>
@@ -516,8 +538,14 @@ const AlarmsPage: React.FC = () => {
                       {alarm.conditions.length > 0 && (
                         <span className="aa-alarm-badges">
                           {alarm.conditions.map((cond) => (
-                            <span className="aa-alarm-emoji" key={cond}>
-                              {CONDITION_EMOJI[cond]}
+                            <span
+                              aria-label={CONDITION_ARIA[cond]}
+                              className={`aa-alarm-cond-badge aa-alarm-cond-badge--${cond}`}
+                              data-condition={cond}
+                              key={cond}
+                              title={CONDITION_ARIA[cond]}
+                            >
+                              <IonIcon aria-hidden="true" className="aa-alarm-cond-icon" icon={CONDITION_ICON[cond]} />
                             </span>
                           ))}
                         </span>
@@ -532,21 +560,22 @@ const AlarmsPage: React.FC = () => {
                 <div className="aa-alarm-actions">
                   <button
                     aria-label={`Перевірити дзвінок ${alarm.time}`}
-                    className="aa-delete-alarm-btn"
+                    className="aa-alarm-icon-btn aa-alarm-icon-btn--ring"
                     data-testid={`test-ring-${alarm.time}`}
                     onClick={() => void triggerTestAlarm(alarm)}
                     title="Перевірити сигнал будильника зараз"
                     type="button"
                   >
-                    🔔
+                    <IonIcon aria-hidden="true" icon={notificationsOutline} />
                   </button>
                   <button
                     aria-label={`Видалити будильник ${alarm.time}`}
-                    className="aa-delete-alarm-btn"
+                    className="aa-alarm-icon-btn aa-alarm-icon-btn--delete"
                     onClick={() => deleteAlarm(alarm.id)}
+                    title="Видалити будильник"
                     type="button"
                   >
-                    ×
+                    <IonIcon aria-hidden="true" icon={closeOutline} />
                   </button>
                   <IonToggle
                     aria-label={`Перемкнути будильник ${alarm.time}`}

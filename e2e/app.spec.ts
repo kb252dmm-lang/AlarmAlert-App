@@ -16,7 +16,7 @@ test('AlarmAlert: clickable clock dial (07:43 instant +), Google Maps tab sync, 
   await page.getByTestId('condition-frost').click();
   await page.getByTestId('add-alarm-fab').click();
   await expect(page.getByTestId('alarm-row-07:43')).toBeVisible();
-  await expect(page.getByTestId('alarm-row-07:43')).toContainText('🥶');
+  await expect(page.getByTestId('alarm-row-07:43').locator('[data-condition="frost"]')).toBeVisible();
 
   // Alerts tab hosts https://alerts.in.ua/
   await page.locator('ion-tab-button[tab="alerts"]').click();

@@ -51,7 +51,7 @@ describe('AlarmAlert App', () => {
     expect(createdRow).toBeInTheDocument();
     expect(createdRow).toHaveTextContent('Житомирська обл. · Житомирський р-н');
     expect(createdRow).toHaveTextContent('Сб');
-    expect(createdRow).toHaveTextContent('🥶');
+    expect(createdRow.querySelector('[data-condition="frost"]')).toBeInTheDocument();
   });
 
   it('hosts https://alerts.in.ua/ and /schedule/group/list rozklad directly', () => {
