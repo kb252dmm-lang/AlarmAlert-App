@@ -1,4 +1,4 @@
-# MCP.md — Інтеграція Model Context Protocol (Figma MCP + Chrome DevTools MCP)
+# MCP.md — Інтеграція Model Context Protocol (Supabase MCP + Figma MCP + Chrome DevTools MCP)
 
 Цей документ описує підключення, конфігурацію, робочі протоколи та правила безпеки для всіх MCP-серверів, що використовуються під час розробки, аудиту й деплою **AlarmAlert-App**.
 
@@ -8,6 +8,7 @@
 
 | MCP-сервер | Роль у проєкті | Режим роботи | Точка підключення |
 |---|---|---|---|
+| **Supabase MCP** (`supabase`) | Створення й адміністрування хмарної БД `alarmalert-db` (`ljpwhvbczlyqzhfqsgww`, `eu-central-1`), SQL-міграції, Row-Level Security (RLS), видача ключів доступу з TTL та аудит безпеки | Remote HTTP (OAuth) | `https://mcp.supabase.com/mcp?project_ref=ljpwhvbczlyqzhfqsgww` |
 | **Figma MCP** (`figma` / `figma-desktop`) | Отримання макетів, токенів, геометрії, референсних скріншотів і SVG-асетів із файлу `AlarmAlert UI` (`KqHKafvEzumNgrBZhHLaJ0`) | `read-only` (OAuth) | Remote: `https://mcp.figma.com/mcp`<br>Desktop: `http://127.0.0.1:3845/mcp` |
 | **Chrome DevTools MCP** (`chrome-devtools`) | Жива верифікація UI (`393×852` і desktop), перевірка DOM/консолі/мережі, тестування реальних тривог і будильника, автоматизація деплою на GitHub / Render / Netlify | Локальний DevTools протокол (CDP) | `chrome://inspect/#remote-debugging`<br>(`127.0.0.1:9222`) |
 
@@ -73,8 +74,38 @@
 
 ---
 
-## 4. Безпека та приватність MCP
+## 4. Supabase MCP — Хмарна БД, ключі доступу та Row-Level Security
 
-- **Жодних секретів у репозиторії:** API-ключі (`OPENROUTER_API_KEY`, `ORS_API_KEY`) та OAuth-токени ніколи не записуються в `.mcp.json`, `SKILL.md`, `MCP.md` або git-коміти.
-- **Тільки OAuth / локальний loopback:** Figma MCP використовує браузерний OAuth; Chrome DevTools MCP працює лише на локальному `127.0.0.1:9222`.
+### 4.1. Конфігурація підключення (`.mcp.json`)
+```json
+{
+  "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=ljpwhvbczlyqzhfqsgww"
+    }
+  }
+}
+```
+
+### 4.2. Схема бази даних і протокол інструментів Supabase MCP
+Усі міграції зафіксовано в каталозі `supabase/migrations/` і застосовано через `apply_migration`:
+
+| Інструмент MCP | Призначення в AlarmAlert |
+|---|---|
+| `create_project` / `get_project_url` / `get_publishable_keys` | Ініціалізація проєкту `alarmalert-db` (`eu-central-1`) та отримання публічного `sb_publishable_...` ключа |
+| `apply_migration` | Створення `public.alarm_vaults`, `public.push_events`, тригера `prevent_vault_expiry_tamper` і політик RLS |
+| `execute_sql` / `list_tables` | Видача обмежених за часом ключів доступу (SHA-256 хеш + `expires_at`, 21 день) та контроль стану таблиць |
+| `get_advisors` (`security` / `performance`) | Аудит безпеки (0 попереджень RLS, `search_path = ''`, `REVOKE INSERT, DELETE` для `anon`/`authenticated`) |
+
+### 4.3. Модель доступу та безпеки Supabase
+- У таблиці `public.alarm_vaults` зберігаються лише **SHA-256 хеші ключів** (`key_hash`), а самостійне створення або видалення ключів клієнтом заборонене на рівні Postgres (`REVOKE INSERT, DELETE`).
+- Активний непрострочений ключ (`expires_at is null or expires_at > now()`) відкриває хмарну синхронізацію будильників і доступ до **ШІ-бота** (перевіряється і на клієнті, і на сервері `server.mjs` через заголовок `x-alarm-key-hash`).
+
+---
+
+## 5. Безпека та приватність MCP
+
+- **Жодних секретів у репозиторії:** API-ключі (`OPENROUTER_API_KEY`, `ORS_API_KEY`), Supabase `service_role` / `secret` ключі та OAuth-токени ніколи не записуються в `.mcp.json`, `supabase/config.toml`, `SKILL.md`, `MCP.md` або git-коміти.
+- **Тільки OAuth / локальний loopback:** Supabase MCP та Figma MCP використовують браузерний OAuth; Chrome DevTools MCP працює лише на локальному `127.0.0.1:9222`.
 - **Поважати межі доступу:** при появі CAPTCHA, email-підтвердження (GitHub sudo mode) або платіжних вікон агент зупиняється і передає дію користувачу в його видимому вікні браузера.

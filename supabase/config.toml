@@ -1,0 +1,10 @@
+# Конфігурація Supabase для проєкту AlarmAlert (без секретів і приватних ключів)
+project_id = "ljpwhvbczlyqzhfqsgww"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+major_version = 17
