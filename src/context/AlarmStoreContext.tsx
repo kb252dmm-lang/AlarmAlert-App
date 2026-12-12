@@ -171,6 +171,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
   const [cloudVaultId, setCloudVaultId] = useState<string | null>(null);
+  const [accessKeyExpiresAt, setAccessKeyExpiresAt] = useState<string | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => (accessKey ? 'syncing' : 'local'));
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const [cloudPushEvents, setCloudPushEvents] = useState<CloudPushEvent[]>([]);
@@ -932,6 +933,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!active) return;
       if (res.ok && res.vaultId) {
         setCloudVaultId(res.vaultId);
+        setAccessKeyExpiresAt(res.expiresAt ?? null);
         setCloudSyncStatus('synced');
         setLastCloudSyncAt(formatNowHHMM(new Date()));
         if (res.mode === 'loaded' && res.state) {
@@ -981,6 +983,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       setAccessKey(clean);
       setCloudVaultId(res.vaultId);
+      setAccessKeyExpiresAt(res.expiresAt ?? null);
       setCloudSyncStatus('synced');
       setLastCloudSyncAt(formatNowHHMM(new Date()));
       try {
@@ -1034,6 +1037,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const disconnectAccessKey = useCallback(() => {
     setAccessKey(null);
     setCloudVaultId(null);
+    setAccessKeyExpiresAt(null);
     setCloudSyncStatus('local');
     setLastCloudSyncAt(null);
     setCloudPushEvents([]);
@@ -1140,6 +1144,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isBotLoading,
       isRouteLoading,
       accessKey,
+      accessKeyExpiresAt,
       cloudSyncStatus,
       lastCloudSyncAt,
       cloudPushEvents,
@@ -1184,6 +1189,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }),
     [
       accessKey,
+      accessKeyExpiresAt,
       alarms,
       activeDays,
       activeConditions,

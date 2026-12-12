@@ -35,6 +35,7 @@ export interface ConnectVaultResult {
   vaultId?: string;
   state?: CloudVaultSnapshot;
   updatedAt?: string;
+  expiresAt?: string | null;
   error?: string;
 }
 
@@ -176,7 +177,7 @@ export async function connectOrCreateVault(
 
     // 1. Перевіряємо, чи вже є хмарний сейф із цим ключем
     const selectRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/alarm_vaults?select=id,state,updated_at&key_hash=eq.${keyHash}&limit=1`,
+      `${SUPABASE_URL}/rest/v1/alarm_vaults?select=id,state,updated_at,expires_at&key_hash=eq.${keyHash}&limit=1`,
       {
         method: 'GET',
         headers: buildHeaders(keyHash),
@@ -188,14 +189,38 @@ export async function connectOrCreateVault(
       return { ok: false, error: `Помилка зʼєднання з Supabase (HTTP ${selectRes.status}).` };
     }
 
-    const rows = (await selectRes.json()) as { id: string; state: CloudVaultSnapshot; updated_at: string }[];
+    const rows = (await selectRes.json()) as {
+      id: string;
+      state: CloudVaultSnapshot;
+      updated_at: string;
+      expires_at?: string | null;
+    }[];
     if (rows.length > 0 && rows[0].id) {
+      const existing = rows[0];
+      const isFreshPreissued = !existing.state || !Array.isArray(existing.state.alarms);
+      if (isFreshPreissued) {
+        await fetch(`${SUPABASE_URL}/rest/v1/alarm_vaults?key_hash=eq.${keyHash}`, {
+          method: 'PATCH',
+          headers: buildHeaders(keyHash),
+          body: JSON.stringify({ state: localSnapshot }),
+          signal: AbortSignal.timeout(10000),
+        });
+        return {
+          ok: true,
+          mode: 'created',
+          vaultId: existing.id,
+          state: localSnapshot,
+          updatedAt: existing.updated_at,
+          expiresAt: existing.expires_at ?? null,
+        };
+      }
       return {
         ok: true,
         mode: 'loaded',
-        vaultId: rows[0].id,
-        state: rows[0].state,
-        updatedAt: rows[0].updated_at,
+        vaultId: existing.id,
+        state: existing.state,
+        updatedAt: existing.updated_at,
+        expiresAt: existing.expires_at ?? null,
       };
     }
 
@@ -210,11 +235,20 @@ export async function connectOrCreateVault(
       signal: AbortSignal.timeout(10000),
     });
 
+    if (insertRes.status === 409) {
+      return { ok: false, error: 'Термін дії цього ключа закінчився.' };
+    }
+
     if (!insertRes.ok) {
       return { ok: false, error: `Не вдалося створити ключ у Supabase (HTTP ${insertRes.status}).` };
     }
 
-    const created = (await insertRes.json()) as { id: string; state: CloudVaultSnapshot; updated_at: string }[];
+    const created = (await insertRes.json()) as {
+      id: string;
+      state: CloudVaultSnapshot;
+      updated_at: string;
+      expires_at?: string | null;
+    }[];
     if (created.length === 0) {
       return { ok: false, error: 'Порожня відповідь від Supabase.' };
     }
@@ -225,6 +259,7 @@ export async function connectOrCreateVault(
       vaultId: created[0].id,
       state: created[0].state,
       updatedAt: created[0].updated_at,
+      expiresAt: created[0].expires_at ?? null,
     };
   } catch {
     return { ok: false, error: 'Немає звʼязку з Supabase. Перевірте інтернет.' };

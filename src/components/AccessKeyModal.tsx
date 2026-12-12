@@ -30,6 +30,7 @@ const EVENT_LABEL: Record<string, string> = {
 const AccessKeyModal: React.FC = () => {
   const {
     accessKey,
+    accessKeyExpiresAt,
     cloudSyncStatus,
     lastCloudSyncAt,
     cloudPushEvents,
@@ -40,6 +41,14 @@ const AccessKeyModal: React.FC = () => {
     syncCloudNow,
     disconnectAccessKey,
   } = useAlarmStore();
+
+  const expiryLabel = accessKeyExpiresAt
+    ? new Date(accessKeyExpiresAt).toLocaleDateString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      })
+    : null;
 
   const [keyInput, setKeyInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -210,6 +219,8 @@ const AccessKeyModal: React.FC = () => {
               <div className="aa-key-code" data-testid="active-access-key">
                 {accessKey}
               </div>
+
+              {expiryLabel && <div className="aa-key-expiry">Дійсний до {expiryLabel}</div>}
 
               <div className="aa-key-active-actions">
                 <button

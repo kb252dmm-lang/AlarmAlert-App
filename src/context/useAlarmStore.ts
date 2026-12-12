@@ -38,6 +38,7 @@ export interface AlarmStoreValue {
   isBotLoading: boolean;
   isRouteLoading: boolean;
   accessKey: string | null;
+  accessKeyExpiresAt: string | null;
   cloudSyncStatus: CloudSyncStatus;
   lastCloudSyncAt: string | null;
   cloudPushEvents: CloudPushEvent[];

@@ -260,6 +260,13 @@
   user-select: text;
 }
 
+.aa-key-expiry {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--aa-primary);
+}
+
 .aa-key-active-actions {
   display: flex;
   gap: 8px;
