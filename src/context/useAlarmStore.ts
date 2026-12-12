@@ -14,8 +14,12 @@ import type {
 import type { SkippedAlarmNotice } from '../services/alarmEvaluator';
 import type { AlertsSnapshot } from '../services/alertsApi';
 import type { SelectedLocation } from '../services/geocodingApi';
+import type { PushPermissionState } from '../services/pushService';
 import type { RouteSummary, TransportProfile } from '../services/routeApi';
+import type { CloudPushEvent } from '../services/supabaseSync';
 import type { WeatherResult } from '../services/weatherApi';
+
+export type CloudSyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 
 export interface AlarmStoreValue {
   alarms: AlarmItem[];
@@ -33,6 +37,19 @@ export interface AlarmStoreValue {
   skippedNotice: SkippedAlarmNotice | null;
   isBotLoading: boolean;
   isRouteLoading: boolean;
+  accessKey: string | null;
+  cloudSyncStatus: CloudSyncStatus;
+  lastCloudSyncAt: string | null;
+  cloudPushEvents: CloudPushEvent[];
+  isAuthModalOpen: boolean;
+  pushPermission: PushPermissionState;
+  setAuthModalOpen: (open: boolean) => void;
+  connectAccessKey: (rawKey: string) => Promise<{ ok: boolean; mode?: 'loaded' | 'created'; error?: string }>;
+  generateAndConnectAccessKey: () => Promise<{ ok: boolean; key?: string; error?: string }>;
+  syncCloudNow: () => Promise<boolean>;
+  disconnectAccessKey: () => void;
+  enablePushNotifications: () => Promise<PushPermissionState>;
+  sendTestPush: (mode: 'loud' | 'silent') => Promise<{ delivered: boolean; silent: boolean }>;
   toggleAlarm: (id: string) => void;
   addAlarm: (time: string, label?: string, conditions?: ConditionKey[]) => void;
   deleteAlarm: (id: string) => void;

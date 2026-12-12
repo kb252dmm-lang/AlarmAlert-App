@@ -24,6 +24,7 @@ import {
 import React, { useState } from 'react';
 import { Navigate, Route } from 'react-router-dom';
 
+import AccessKeyModal from './components/AccessKeyModal';
 import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
 import { useAlarmStore } from './context/useAlarmStore';
@@ -158,6 +159,7 @@ const App: React.FC = () => (
     <AlarmStoreProvider>
       <AppShell />
       <AlarmRingingOverlay />
+      <AccessKeyModal />
     </AlarmStoreProvider>
   </IonApp>
 );

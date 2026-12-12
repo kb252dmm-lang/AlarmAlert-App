@@ -22,22 +22,32 @@ import { askAiAssistant } from '../services/aiBotApi';
 import { addMinutesToHHMM, evaluateAlarmConditions, type SkippedAlarmNotice } from '../services/alarmEvaluator';
 import { fetchLiveUkraineAlerts, lookupOblastAlert, type AlertsSnapshot } from '../services/alertsApi';
 import { DEFAULT_SELECTED_LOCATION, formatLocationSubtitle, type SelectedLocation } from '../services/geocodingApi';
-import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
 import {
-  playTestChime,
-  requestBrowserNotifications,
-  showAlarmNotification,
-  showSilentSkippedNotification,
-  startAlarmLoop,
-  stopAlarmLoop,
-  unlockAudioContext,
-} from '../services/soundService';
+  getPushPermissionState,
+  registerPushServiceWorker,
+  requestPushPermission,
+  sendSmartPush,
+  type PushPermissionState,
+} from '../services/pushService';
+import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
+import { playTestChime, startAlarmLoop, stopAlarmLoop, unlockAudioContext } from '../services/soundService';
+import {
+  connectOrCreateVault,
+  fetchCloudPushEvents,
+  generateAccessKey,
+  logCloudPushEvent,
+  normalizeAccessKey,
+  saveVaultState,
+  type CloudPushEvent,
+  type CloudVaultSnapshot,
+} from '../services/supabaseSync';
 import { fetchLiveWeather, formatLocationDateTime, type WeatherResult } from '../services/weatherApi';
 
-import { AlarmStoreContext } from './useAlarmStore';
+import { AlarmStoreContext, type CloudSyncStatus } from './useAlarmStore';
 
 export const STORAGE_KEY = 'alarmalert_state_v4';
 export const LOCATION_SYNC_CHANNEL = 'alarmalert_location_sync_v4';
+export const ACCESS_KEY_STORAGE = 'alarmalert_access_key_v1';
 
 interface PersistedState {
   alarms?: AlarmItem[];
@@ -151,7 +161,29 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isRouteLoading, setIsRouteLoading] = useState(false);
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
   const [skippedNotice, setSkippedNotice] = useState<SkippedAlarmNotice | null>(null);
+  const [accessKey, setAccessKey] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const saved = window.localStorage.getItem(ACCESS_KEY_STORAGE);
+      return saved ? normalizeAccessKey(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [cloudVaultId, setCloudVaultId] = useState<string | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => (accessKey ? 'syncing' : 'local'));
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
+  const [cloudPushEvents, setCloudPushEvents] = useState<CloudPushEvent[]>([]);
+  const [isAuthModalOpen, setAuthModalOpen] = useState(false);
+  const [pushPermission, setPushPermission] = useState<PushPermissionState>(() => getPushPermissionState());
   const triggeredMinuteKeysRef = useRef<Set<string>>(new Set());
+  const prevOblastAlertRef = useRef<boolean | null>(null);
+  const isHydratingCloudRef = useRef(false);
+
+  // Реєструємо Service Worker для системних пуш-сповіщень при старті
+  useEffect(() => {
+    void registerPushServiceWorker();
+  }, []);
 
   // Розблоковуємо аудіо при першому кліку користувача, щоб будильник гарантовано заграв вчасно
   useEffect(() => {
@@ -228,17 +260,52 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           temperatureLabel: effectiveWeather.temperatureLabel,
           timestamp: formatNowHHMM(new Date()),
         });
-        showSilentSkippedNotification(alarm.time, postponedToTime, evaluation.reasons.join(' · '));
+        // Тихе пуш-сповіщення БЕЗ звуку (щоб не будити користувача під час тривоги/дощу/морозу)
+        void sendSmartPush({
+          kind: 'postponed_silent',
+          title: `Будильник ${alarm.time} перенесено на ${postponedToTime} (+5 хв)`,
+          body: `${evaluation.reasons.join(' · ')} — ${evaluation.oblastName} (${effectiveWeather.temperatureLabel})`,
+          tag: `postpone-${alarm.id}`,
+          vibrationEnabled: false,
+        });
+        if (accessKey && cloudVaultId) {
+          void logCloudPushEvent(accessKey, cloudVaultId, {
+            event_type: 'postponed_silent',
+            alarm_time: alarm.time,
+            postponed_to: postponedToTime,
+            sound_enabled: false,
+            reason: evaluation.reasons.join(' · '),
+          }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
+        }
         return;
       }
 
       setSkippedNotice(null);
       setRingingAlarm(alarm);
       startAlarmLoop(settings.melody, settings.vibrationEnabled);
-      showAlarmNotification(alarm.time, alarm.locationLabel ?? currentRegion.name);
+      // Гучне пуш-сповіщення ЗІ ЗВУКОМ і вібрацією при спрацюванні будильника
+      void sendSmartPush({
+        kind: 'ring',
+        title: `Будильник ${alarm.time} — AlarmAlert`,
+        body: `${alarm.locationLabel ?? currentRegion.name} · ${effectiveWeather.temperatureLabel}`,
+        tag: `ring-${alarm.id}`,
+        melodyName: settings.melody,
+        vibrationEnabled: settings.vibrationEnabled,
+      });
+      if (accessKey && cloudVaultId) {
+        void logCloudPushEvent(accessKey, cloudVaultId, {
+          event_type: 'ring',
+          alarm_time: alarm.time,
+          postponed_to: null,
+          sound_enabled: true,
+          reason: alarm.locationLabel ?? currentRegion.name,
+        }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
+      }
     },
     [
+      accessKey,
       alertsSnapshot,
+      cloudVaultId,
       currentRegion.name,
       selectedLocation.lat,
       selectedLocation.lon,
@@ -407,9 +474,30 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let active = true;
     const pollAlerts = () => {
       void fetchLiveUkraineAlerts().then((snap) => {
-        if (active) {
-          setAlertsSnapshot(snap);
+        if (!active) return;
+        const isNowAlert = lookupOblastAlert(snap.oblastAlerts, selectedLocation.oblast);
+        if (prevOblastAlertRef.current === true && !isNowAlert && skippedNotice) {
+          // Відбій тривоги після перенесення будильника — надсилаємо пуш ЗІ ЗВУКОМ
+          void sendSmartPush({
+            kind: 'alert_lifted',
+            title: `Відбій тривоги · ${selectedLocation.oblast}`,
+            body: `Будильник ${skippedNotice.postponedToTime} готовий до спрацювання.`,
+            tag: 'alert-lifted',
+            melodyName: settings.melody,
+            vibrationEnabled: settings.vibrationEnabled,
+          });
+          if (accessKey && cloudVaultId) {
+            void logCloudPushEvent(accessKey, cloudVaultId, {
+              event_type: 'alert_lifted',
+              alarm_time: skippedNotice.postponedToTime,
+              postponed_to: null,
+              sound_enabled: true,
+              reason: `Відбій тривоги (${selectedLocation.oblast})`,
+            }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
+          }
         }
+        prevOblastAlertRef.current = isNowAlert;
+        setAlertsSnapshot(snap);
       });
     };
     pollAlerts();
@@ -418,7 +506,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       active = false;
       window.clearInterval(timerId);
     };
-  }, [selectedLocation.oblast]);
+  }, [accessKey, cloudVaultId, selectedLocation.oblast, settings.melody, settings.vibrationEnabled, skippedNotice]);
 
   const toggleAlarm = useCallback((id: string) => {
     unlockAudioContext();
@@ -428,7 +516,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addAlarm = useCallback(
     (time: string, label?: string, conditions?: ConditionKey[]) => {
       unlockAudioContext();
-      requestBrowserNotifications();
+      void requestPushPermission().then(setPushPermission);
       const cleanTime = time.trim() || '07:30';
       const chosenConditions = conditions ?? activeConditions;
       const orderedDays = WEEK_DAYS.filter((d) => activeDays.includes(d));
@@ -792,6 +880,236 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [],
   );
 
+  const buildCloudSnapshot = useCallback(
+    (): CloudVaultSnapshot => ({
+      alarms,
+      activeDays,
+      activeConditions,
+      lessons,
+      settings: {
+        gridDensity: settings.gridDensity,
+        activeTileId: settings.activeTileId,
+        regionIndex: settings.regionIndex,
+        selectedLocation: settings.selectedLocation,
+        alertsEnabled: settings.alertsEnabled,
+        weatherEnabled: settings.weatherEnabled,
+        melody: settings.melody,
+        vibrationEnabled: settings.vibrationEnabled,
+        language: settings.language,
+        themeLabel: settings.themeLabel,
+        transportProfile: settings.transportProfile,
+      },
+      syncedAt: new Date().toISOString(),
+    }),
+    [activeConditions, activeDays, alarms, lessons, settings],
+  );
+
+  const applyCloudState = useCallback((cloud: CloudVaultSnapshot) => {
+    isHydratingCloudRef.current = true;
+    if (Array.isArray(cloud.alarms) && cloud.alarms.length > 0) setAlarms(cloud.alarms);
+    if (Array.isArray(cloud.activeDays) && cloud.activeDays.length > 0) setActiveDays(cloud.activeDays);
+    if (Array.isArray(cloud.activeConditions)) setActiveConditions(cloud.activeConditions);
+    if (Array.isArray(cloud.lessons) && cloud.lessons.length > 0) setLessons(cloud.lessons);
+    if (cloud.settings) {
+      setSettings((prev) => ({
+        ...prev,
+        ...cloud.settings,
+        selectedLocation: cloud.settings.selectedLocation?.oblastShort
+          ? cloud.settings.selectedLocation
+          : prev.selectedLocation,
+      }));
+    }
+    window.setTimeout(() => {
+      isHydratingCloudRef.current = false;
+    }, 300);
+  }, []);
+
+  // Автопідключення збереженого ключа Supabase при завантаженні сторінки
+  useEffect(() => {
+    if (!accessKey || cloudVaultId) return undefined;
+    let active = true;
+    void connectOrCreateVault(accessKey, buildCloudSnapshot()).then((res) => {
+      if (!active) return;
+      if (res.ok && res.vaultId) {
+        setCloudVaultId(res.vaultId);
+        setCloudSyncStatus('synced');
+        setLastCloudSyncAt(formatNowHHMM(new Date()));
+        if (res.mode === 'loaded' && res.state) {
+          applyCloudState(res.state);
+        }
+        void fetchCloudPushEvents(accessKey, res.vaultId).then((events) => {
+          if (active) setCloudPushEvents(events);
+        });
+      } else {
+        setCloudSyncStatus('error');
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessKey, cloudVaultId]);
+
+  // Автоматичне збереження змін у Supabase із затримкою 900 мс
+  useEffect(() => {
+    if (!accessKey || !cloudVaultId || isHydratingCloudRef.current) return undefined;
+    const timer = window.setTimeout(() => {
+      setCloudSyncStatus('syncing');
+      void saveVaultState(accessKey, buildCloudSnapshot()).then((res) => {
+        if (res.ok) {
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(formatNowHHMM(new Date()));
+        } else {
+          setCloudSyncStatus('error');
+        }
+      });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [accessKey, activeConditions, activeDays, alarms, buildCloudSnapshot, cloudVaultId, settings]);
+
+  const connectAccessKey = useCallback(
+    async (rawKey: string): Promise<{ ok: boolean; mode?: 'loaded' | 'created'; error?: string }> => {
+      const clean = normalizeAccessKey(rawKey);
+      if (clean.length < 4) {
+        return { ok: false, error: 'Введіть ключ щонайменше з 4 символів.' };
+      }
+      setCloudSyncStatus('syncing');
+      const res = await connectOrCreateVault(clean, buildCloudSnapshot());
+      if (!res.ok || !res.vaultId) {
+        setCloudSyncStatus('error');
+        return { ok: false, error: res.error ?? 'Не вдалося підключити ключ.' };
+      }
+      setAccessKey(clean);
+      setCloudVaultId(res.vaultId);
+      setCloudSyncStatus('synced');
+      setLastCloudSyncAt(formatNowHHMM(new Date()));
+      try {
+        window.localStorage.setItem(ACCESS_KEY_STORAGE, clean);
+      } catch {
+        // Ignore storage error
+      }
+      if (res.mode === 'loaded' && res.state) {
+        applyCloudState(res.state);
+      }
+      const events = await fetchCloudPushEvents(clean, res.vaultId);
+      setCloudPushEvents(events);
+      // Тихе пуш-сповіщення без звуку про підключення хмарної синхронізації
+      void sendSmartPush({
+        kind: 'info_silent',
+        title: 'AlarmAlert · Ключ синхронізації активний',
+        body: res.mode === 'loaded' ? 'Будильники завантажено з Supabase.' : 'Новий хмарний сейф створено в Supabase.',
+        tag: 'sync-connected',
+      });
+      return { ok: true, mode: res.mode };
+    },
+    [applyCloudState, buildCloudSnapshot],
+  );
+
+  const generateAndConnectAccessKey = useCallback(async () => {
+    const freshKey = generateAccessKey();
+    const res = await connectAccessKey(freshKey);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    return { ok: true, key: freshKey };
+  }, [connectAccessKey]);
+
+  const syncCloudNow = useCallback(async () => {
+    if (!accessKey) return false;
+    setCloudSyncStatus('syncing');
+    const saved = await saveVaultState(accessKey, buildCloudSnapshot());
+    if (saved.ok) {
+      setCloudSyncStatus('synced');
+      setLastCloudSyncAt(formatNowHHMM(new Date()));
+      if (cloudVaultId) {
+        const events = await fetchCloudPushEvents(accessKey, cloudVaultId);
+        setCloudPushEvents(events);
+      }
+      return true;
+    }
+    setCloudSyncStatus('error');
+    return false;
+  }, [accessKey, buildCloudSnapshot, cloudVaultId]);
+
+  const disconnectAccessKey = useCallback(() => {
+    setAccessKey(null);
+    setCloudVaultId(null);
+    setCloudSyncStatus('local');
+    setLastCloudSyncAt(null);
+    setCloudPushEvents([]);
+    try {
+      window.localStorage.removeItem(ACCESS_KEY_STORAGE);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const enablePushNotifications = useCallback(async () => {
+    const perm = await requestPushPermission();
+    setPushPermission(perm);
+    if (perm === 'granted') {
+      void sendSmartPush({
+        kind: 'info_silent',
+        title: 'Пуш-сповіщення AlarmAlert увімкнено',
+        body: 'Дзвінки та відбій — зі звуком; перенесення +5 хв — тихо без звуку.',
+        tag: 'push-enabled',
+      });
+    }
+    return perm;
+  }, []);
+
+  const sendTestPush = useCallback(
+    async (mode: 'loud' | 'silent') => {
+      unlockAudioContext();
+      let perm = getPushPermissionState();
+      if (perm === 'default') {
+        perm = await requestPushPermission();
+        setPushPermission(perm);
+      }
+      const nowTime = formatNowHHMM(new Date());
+      if (mode === 'loud') {
+        playTestChime(settings.melody);
+        const res = await sendSmartPush({
+          kind: 'ring',
+          title: `Будильник ${nowTime} — Тест зі звуком`,
+          body: `${formatLocationSubtitle(selectedLocation)} · Гучний пуш + вібрація`,
+          tag: 'test-loud-push',
+          melodyName: settings.melody,
+          vibrationEnabled: settings.vibrationEnabled,
+        });
+        if (accessKey && cloudVaultId) {
+          void logCloudPushEvent(accessKey, cloudVaultId, {
+            event_type: 'test_loud',
+            alarm_time: nowTime,
+            postponed_to: null,
+            sound_enabled: true,
+            reason: 'Тест гучного пуш-сповіщення',
+          }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
+        }
+        return res;
+      }
+      const postponedTo = addMinutesToHHMM(nowTime, 5);
+      const res = await sendSmartPush({
+        kind: 'postponed_silent',
+        title: `Будильник ${nowTime} перенесено на ${postponedTo} (+5 хв)`,
+        body: `Тихий пуш БЕЗ звуку · Тест автоперенесення при тривозі (${selectedLocation.oblast})`,
+        tag: 'test-silent-push',
+        vibrationEnabled: false,
+      });
+      if (accessKey && cloudVaultId) {
+        void logCloudPushEvent(accessKey, cloudVaultId, {
+          event_type: 'test_silent',
+          alarm_time: nowTime,
+          postponed_to: postponedTo,
+          sound_enabled: false,
+          reason: `Тихе перенесення +5 хв (${selectedLocation.oblast})`,
+        }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
+      }
+      return res;
+    },
+    [accessKey, cloudVaultId, selectedLocation, settings.melody, settings.vibrationEnabled],
+  );
+
   const resetAllLocalData = useCallback(() => {
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -821,6 +1139,19 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skippedNotice,
       isBotLoading,
       isRouteLoading,
+      accessKey,
+      cloudSyncStatus,
+      lastCloudSyncAt,
+      cloudPushEvents,
+      isAuthModalOpen,
+      pushPermission,
+      setAuthModalOpen,
+      connectAccessKey,
+      generateAndConnectAccessKey,
+      syncCloudNow,
+      disconnectAccessKey,
+      enablePushNotifications,
+      sendTestPush,
       toggleAlarm,
       addAlarm,
       deleteAlarm,
@@ -852,6 +1183,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       resetAllLocalData,
     }),
     [
+      accessKey,
       alarms,
       activeDays,
       activeConditions,
@@ -867,6 +1199,17 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skippedNotice,
       isBotLoading,
       isRouteLoading,
+      cloudSyncStatus,
+      lastCloudSyncAt,
+      cloudPushEvents,
+      isAuthModalOpen,
+      pushPermission,
+      connectAccessKey,
+      generateAndConnectAccessKey,
+      syncCloudNow,
+      disconnectAccessKey,
+      enablePushNotifications,
+      sendTestPush,
       toggleAlarm,
       addAlarm,
       deleteAlarm,

@@ -13,6 +13,8 @@ import SchedulePage from './pages/SchedulePage';
 import SettingsPage from './pages/SettingsPage';
 import { askAiAssistant } from './services/aiBotApi';
 import { addMinutesToHHMM, evaluateAlarmConditions } from './services/alarmEvaluator';
+import { isPushSilentByKind } from './services/pushService';
+import { generateAccessKey, hashAccessKey, normalizeAccessKey } from './services/supabaseSync';
 import { CHEAP_VOICE_MODEL, resolveVoiceApiKey } from './services/voiceApi';
 
 describe('AlarmAlert App', () => {
@@ -74,6 +76,10 @@ describe('AlarmAlert App', () => {
       </AlarmStoreProvider>,
     );
     expect(screen.getByTestId('tile-location')).toHaveTextContent('Житомирська обл. · Житомирський р-н');
+    expect(screen.getByTestId('tile-cloud-key')).toBeInTheDocument();
+    expect(screen.getByTestId('push-controls-card')).toBeInTheDocument();
+    expect(screen.getByTestId('test-push-loud-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('test-push-silent-btn')).toBeInTheDocument();
     expect(screen.queryByText(/скинути/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('chat-empty-state')).toBeInTheDocument();
     expect(screen.queryByText(/API \/ Вебхук/i)).not.toBeInTheDocument();
@@ -203,5 +209,23 @@ describe('AlarmAlert App', () => {
 
     fireEvent.click(screen.getByTestId('dismiss-alarm-btn'));
     expect(screen.queryByTestId('alarm-ringing-overlay')).not.toBeInTheDocument();
+  });
+
+  it('generates and hashes passwordless Access Keys and enforces smart push sound vs silent policy', async () => {
+    const generated = generateAccessKey();
+    expect(generated).toMatch(/^AA-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(normalizeAccessKey('  aa-7k9p 3m2x! ')).toBe('AA-7K9P3M2X');
+
+    const hashA = await hashAccessKey('aa-test-1234');
+    const hashB = await hashAccessKey('AA-TEST-1234');
+    const hashOther = await hashAccessKey('AA-DIFF-9999');
+    expect(hashA).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashA).toBe(hashB);
+    expect(hashA).not.toBe(hashOther);
+
+    expect(isPushSilentByKind('postponed_silent')).toBe(true);
+    expect(isPushSilentByKind('info_silent')).toBe(true);
+    expect(isPushSilentByKind('ring')).toBe(false);
+    expect(isPushSilentByKind('alert_lifted')).toBe(false);
   });
 });
