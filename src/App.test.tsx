@@ -3,6 +3,7 @@ import React from 'react';
 import { describe, expect, it } from 'vitest';
 
 import App from './App';
+import AccessKeyModal from './components/AccessKeyModal';
 import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
 import AiBotPage from './pages/AiBotPage';
@@ -14,7 +15,7 @@ import SettingsPage from './pages/SettingsPage';
 import { askAiAssistant } from './services/aiBotApi';
 import { addMinutesToHHMM, evaluateAlarmConditions } from './services/alarmEvaluator';
 import { isPushSilentByKind } from './services/pushService';
-import { generateAccessKey, hashAccessKey, normalizeAccessKey } from './services/supabaseSync';
+import { hashAccessKey, normalizeAccessKey } from './services/supabaseSync';
 import { CHEAP_VOICE_MODEL, resolveVoiceApiKey } from './services/voiceApi';
 
 describe('AlarmAlert App', () => {
@@ -67,21 +68,25 @@ describe('AlarmAlert App', () => {
     expect(screen.getByTestId('schedule-iframe')).toHaveAttribute('src', '/schedule/group/list');
   });
 
-  it('displays filled Oblast and Raion in SettingsPage without reset button, and clean empty AiBotPage without API key button', () => {
+  it('hides push card in SettingsPage, locks AiBotPage without an active key, and disables self-key creation', () => {
     render(
       <AlarmStoreProvider>
         <SettingsPage />
         <AiBotPage />
         <MapPickerPage />
+        <AccessKeyModal />
       </AlarmStoreProvider>,
     );
     expect(screen.getByTestId('tile-location')).toHaveTextContent('Житомирська обл. · Житомирський р-н');
     expect(screen.getByTestId('tile-cloud-key')).toBeInTheDocument();
-    expect(screen.getByTestId('push-controls-card')).toBeInTheDocument();
-    expect(screen.getByTestId('test-push-loud-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('test-push-silent-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('tile-bot')).toHaveTextContent('Потрібен ключ');
+    expect(screen.queryByTestId('push-controls-card')).not.toBeInTheDocument();
     expect(screen.queryByText(/скинути/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId('chat-empty-state')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-bot-locked')).toBeInTheDocument();
+    expect(screen.getByTestId('bot-input')).toBeDisabled();
+    expect(screen.getByTestId('bot-voice-btn')).toBeDisabled();
+    expect(screen.getByTestId('bot-send-btn')).toBeDisabled();
+    expect(screen.queryByTestId('generate-key-btn')).not.toBeInTheDocument();
     expect(screen.queryByText(/API \/ Вебхук/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Claude Haiku/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Запит під маршрут/i)).not.toBeInTheDocument();
@@ -211,9 +216,7 @@ describe('AlarmAlert App', () => {
     expect(screen.queryByTestId('alarm-ringing-overlay')).not.toBeInTheDocument();
   });
 
-  it('generates and hashes passwordless Access Keys and enforces smart push sound vs silent policy', async () => {
-    const generated = generateAccessKey();
-    expect(generated).toMatch(/^AA-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  it('normalizes and hashes Access Keys and enforces smart push sound vs silent policy', async () => {
     expect(normalizeAccessKey('  aa-7k9p 3m2x! ')).toBe('AA-7K9P3M2X');
 
     const hashA = await hashAccessKey('aa-test-1234');

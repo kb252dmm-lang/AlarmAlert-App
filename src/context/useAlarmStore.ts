@@ -38,7 +38,9 @@ export interface AlarmStoreValue {
   isBotLoading: boolean;
   isRouteLoading: boolean;
   accessKey: string | null;
+  accessKeyHash: string | null;
   accessKeyExpiresAt: string | null;
+  isAccessKeyActive: boolean;
   cloudSyncStatus: CloudSyncStatus;
   lastCloudSyncAt: string | null;
   cloudPushEvents: CloudPushEvent[];
@@ -46,7 +48,6 @@ export interface AlarmStoreValue {
   pushPermission: PushPermissionState;
   setAuthModalOpen: (open: boolean) => void;
   connectAccessKey: (rawKey: string) => Promise<{ ok: boolean; mode?: 'loaded' | 'created'; error?: string }>;
-  generateAndConnectAccessKey: () => Promise<{ ok: boolean; key?: string; error?: string }>;
   syncCloudNow: () => Promise<boolean>;
   disconnectAccessKey: () => void;
   enablePushNotifications: () => Promise<PushPermissionState>;

@@ -32,12 +32,12 @@ import {
 import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
 import { playTestChime, startAlarmLoop, stopAlarmLoop, unlockAudioContext } from '../services/soundService';
 import {
-  connectOrCreateVault,
   fetchCloudPushEvents,
-  generateAccessKey,
+  hashAccessKey,
   logCloudPushEvent,
   normalizeAccessKey,
   saveVaultState,
+  verifyAndConnectVault,
   type CloudPushEvent,
   type CloudVaultSnapshot,
 } from '../services/supabaseSync';
@@ -171,8 +171,10 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
   const [cloudVaultId, setCloudVaultId] = useState<string | null>(null);
+  const [accessKeyHash, setAccessKeyHash] = useState<string | null>(null);
   const [accessKeyExpiresAt, setAccessKeyExpiresAt] = useState<string | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => (accessKey ? 'syncing' : 'local'));
+  const isAccessKeyActive = Boolean(accessKey && cloudVaultId && accessKeyHash);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const [cloudPushEvents, setCloudPushEvents] = useState<CloudPushEvent[]>([]);
   const [isAuthModalOpen, setAuthModalOpen] = useState(false);
@@ -681,6 +683,12 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const sendBotPrompt = useCallback(
     async (rawText: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!isAccessKeyActive || !accessKeyHash) {
+        return {
+          ok: false,
+          error: 'Для доступу до ШІ-бота активуйте дійсний ключ доступу.',
+        };
+      }
       const trimmed = rawText.trim();
       if (!trimmed) {
         return {
@@ -720,6 +728,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           alarms,
           geminiApiKey: settings.geminiApiKey,
           n8nWebhookUrl: settings.n8nWebhookUrl,
+          accessKeyHash,
         });
 
         const botMsg: ChatMessage = {
@@ -751,10 +760,12 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     },
     [
+      accessKeyHash,
       alarms,
       alertsSnapshot.oblastAlerts,
       applySmartAlarm,
       currentRegion.name,
+      isAccessKeyActive,
       messages,
       routeSummary.durationMin,
       selectedLocation.oblast,
@@ -925,27 +936,40 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }, 300);
   }, []);
 
-  // Автопідключення збереженого ключа Supabase при завантаженні сторінки
+  // Автоперевірка збереженого ключа Supabase при завантаженні сторінки (видалений/прострочений ключ анулюється)
   useEffect(() => {
     if (!accessKey || cloudVaultId) return undefined;
     let active = true;
-    void connectOrCreateVault(accessKey, buildCloudSnapshot()).then((res) => {
-      if (!active) return;
-      if (res.ok && res.vaultId) {
-        setCloudVaultId(res.vaultId);
-        setAccessKeyExpiresAt(res.expiresAt ?? null);
-        setCloudSyncStatus('synced');
-        setLastCloudSyncAt(formatNowHHMM(new Date()));
-        if (res.mode === 'loaded' && res.state) {
-          applyCloudState(res.state);
+    void Promise.all([verifyAndConnectVault(accessKey, buildCloudSnapshot()), hashAccessKey(accessKey)]).then(
+      ([res, keyHash]) => {
+        if (!active) return;
+        if (res.ok && res.vaultId) {
+          setCloudVaultId(res.vaultId);
+          setAccessKeyHash(keyHash);
+          setAccessKeyExpiresAt(res.expiresAt ?? null);
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(formatNowHHMM(new Date()));
+          if (res.mode === 'loaded' && res.state) {
+            applyCloudState(res.state);
+          }
+          void fetchCloudPushEvents(accessKey, res.vaultId).then((events) => {
+            if (active) setCloudPushEvents(events);
+          });
+        } else {
+          // Ключ видалено або термін його дії закінчився — блокуємо доступ і скидаємо локальну копію
+          setAccessKey(null);
+          setAccessKeyHash(null);
+          setCloudVaultId(null);
+          setAccessKeyExpiresAt(null);
+          setCloudSyncStatus('local');
+          try {
+            window.localStorage.removeItem(ACCESS_KEY_STORAGE);
+          } catch {
+            // Ignore storage error
+          }
         }
-        void fetchCloudPushEvents(accessKey, res.vaultId).then((events) => {
-          if (active) setCloudPushEvents(events);
-        });
-      } else {
-        setCloudSyncStatus('error');
-      }
-    });
+      },
+    );
     return () => {
       active = false;
     };
@@ -976,12 +1000,16 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return { ok: false, error: 'Введіть ключ щонайменше з 4 символів.' };
       }
       setCloudSyncStatus('syncing');
-      const res = await connectOrCreateVault(clean, buildCloudSnapshot());
+      const [res, keyHash] = await Promise.all([
+        verifyAndConnectVault(clean, buildCloudSnapshot()),
+        hashAccessKey(clean),
+      ]);
       if (!res.ok || !res.vaultId) {
-        setCloudSyncStatus('error');
-        return { ok: false, error: res.error ?? 'Не вдалося підключити ключ.' };
+        setCloudSyncStatus('local');
+        return { ok: false, error: res.error ?? 'Невірний ключ доступу або термін його дії закінчився.' };
       }
       setAccessKey(clean);
+      setAccessKeyHash(keyHash);
       setCloudVaultId(res.vaultId);
       setAccessKeyExpiresAt(res.expiresAt ?? null);
       setCloudSyncStatus('synced');
@@ -996,26 +1024,17 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       const events = await fetchCloudPushEvents(clean, res.vaultId);
       setCloudPushEvents(events);
-      // Тихе пуш-сповіщення без звуку про підключення хмарної синхронізації
+      // Тихе пуш-сповіщення без звуку про активацію ключа
       void sendSmartPush({
         kind: 'info_silent',
-        title: 'AlarmAlert · Ключ синхронізації активний',
-        body: res.mode === 'loaded' ? 'Будильники завантажено з Supabase.' : 'Новий хмарний сейф створено в Supabase.',
+        title: 'AlarmAlert · Ключ активовано',
+        body: 'ШІ-бот розблоковано, синхронізацію з Supabase увімкнено.',
         tag: 'sync-connected',
       });
       return { ok: true, mode: res.mode };
     },
     [applyCloudState, buildCloudSnapshot],
   );
-
-  const generateAndConnectAccessKey = useCallback(async () => {
-    const freshKey = generateAccessKey();
-    const res = await connectAccessKey(freshKey);
-    if (!res.ok) {
-      return { ok: false, error: res.error };
-    }
-    return { ok: true, key: freshKey };
-  }, [connectAccessKey]);
 
   const syncCloudNow = useCallback(async () => {
     if (!accessKey) return false;
@@ -1036,6 +1055,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const disconnectAccessKey = useCallback(() => {
     setAccessKey(null);
+    setAccessKeyHash(null);
     setCloudVaultId(null);
     setAccessKeyExpiresAt(null);
     setCloudSyncStatus('local');
@@ -1144,7 +1164,9 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isBotLoading,
       isRouteLoading,
       accessKey,
+      accessKeyHash,
       accessKeyExpiresAt,
+      isAccessKeyActive,
       cloudSyncStatus,
       lastCloudSyncAt,
       cloudPushEvents,
@@ -1152,7 +1174,6 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pushPermission,
       setAuthModalOpen,
       connectAccessKey,
-      generateAndConnectAccessKey,
       syncCloudNow,
       disconnectAccessKey,
       enablePushNotifications,
@@ -1189,7 +1210,9 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }),
     [
       accessKey,
+      accessKeyHash,
       accessKeyExpiresAt,
+      isAccessKeyActive,
       alarms,
       activeDays,
       activeConditions,
@@ -1211,7 +1234,6 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isAuthModalOpen,
       pushPermission,
       connectAccessKey,
-      generateAndConnectAccessKey,
       syncCloudNow,
       disconnectAccessKey,
       enablePushNotifications,

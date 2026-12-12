@@ -9,7 +9,6 @@ import {
   notificationsOffOutline,
   notificationsOutline,
   refreshOutline,
-  sparklesOutline,
   volumeHighOutline,
   volumeMuteOutline,
 } from 'ionicons/icons';
@@ -31,13 +30,13 @@ const AccessKeyModal: React.FC = () => {
   const {
     accessKey,
     accessKeyExpiresAt,
+    isAccessKeyActive,
     cloudSyncStatus,
     lastCloudSyncAt,
     cloudPushEvents,
     isAuthModalOpen,
     setAuthModalOpen,
     connectAccessKey,
-    generateAndConnectAccessKey,
     syncCloudNow,
     disconnectAccessKey,
   } = useAlarmStore();
@@ -75,23 +74,8 @@ const AccessKeyModal: React.FC = () => {
       kind: 'ok',
       text:
         res.mode === 'loaded'
-          ? 'Ключ знайдено — будильники й налаштування завантажено з Supabase.'
-          : 'Створено новий хмарний сейф у Supabase.',
-    });
-  };
-
-  const handleGenerate = async () => {
-    setBusy(true);
-    setFeedback(null);
-    const res = await generateAndConnectAccessKey();
-    setBusy(false);
-    if (!res.ok || !res.key) {
-      setFeedback({ kind: 'err', text: res.error ?? 'Не вдалося згенерувати ключ' });
-      return;
-    }
-    setFeedback({
-      kind: 'ok',
-      text: `Ключ ${res.key} створено! Збережіть його, щоб відкривати свої будильники з будь-якого пристрою.`,
+          ? 'Ключ активовано — ШІ-бот розблоковано, будильники завантажено з Supabase.'
+          : 'Ключ активовано — ШІ-бот розблоковано, синхронізацію увімкнено.',
     });
   };
 
@@ -129,11 +113,11 @@ const AccessKeyModal: React.FC = () => {
         <div className="aa-key-header">
           <div className="aa-key-title-row">
             <span className="aa-key-icon-badge">
-              <IonIcon aria-hidden="true" icon={accessKey ? cloudDoneOutline : keyOutline} />
+              <IonIcon aria-hidden="true" icon={isAccessKeyActive ? cloudDoneOutline : keyOutline} />
             </span>
             <div>
-              <h2 className="aa-key-title">Вхід за ключиком · Supabase</h2>
-              <p className="aa-key-sub">Без логінів, паролів і пошти — лише ваш персональний ключ</p>
+              <h2 className="aa-key-title">Ключ доступу · ШІ-бот і Хмара</h2>
+              <p className="aa-key-sub">Активуйте виданий ключ для доступу до ШІ-бота та синхронізації</p>
             </div>
           </div>
           <button aria-label="Закрити" className="aa-key-close-btn" onClick={handleClose} type="button">
@@ -148,11 +132,11 @@ const AccessKeyModal: React.FC = () => {
           </div>
         )}
 
-        {!accessKey ? (
+        {!isAccessKeyActive ? (
           <div className="aa-key-body">
             <form className="aa-key-form" onSubmit={(e) => void handleConnect(e)}>
               <label className="aa-key-label" htmlFor="aa-access-key-input">
-                Є свій ключик? Введіть його нижче:
+                Введіть виданий ключ доступу:
               </label>
               <div className="aa-key-input-row">
                 <input
@@ -162,7 +146,7 @@ const AccessKeyModal: React.FC = () => {
                   id="aa-access-key-input"
                   maxLength={24}
                   onChange={(e) => setKeyInput(normalizeAccessKey(e.target.value))}
-                  placeholder="Напр. AA-7K9M-2X4Q"
+                  placeholder="AA-XXXX-XXXX"
                   type="text"
                   value={keyInput}
                 />
@@ -172,28 +156,13 @@ const AccessKeyModal: React.FC = () => {
                   disabled={busy || keyInput.trim().length < 4}
                   type="submit"
                 >
-                  {busy ? '...' : 'Увійти'}
+                  {busy ? '...' : 'Активувати'}
                 </button>
               </div>
             </form>
 
-            <div className="aa-key-divider">
-              <span>або створіть миттєво</span>
-            </div>
-
-            <button
-              className="aa-key-btn aa-key-btn--soft"
-              data-testid="generate-key-btn"
-              disabled={busy}
-              onClick={() => void handleGenerate()}
-              type="button"
-            >
-              <IonIcon aria-hidden="true" icon={sparklesOutline} />
-              <span>Згенерувати новий ключик</span>
-            </button>
-
             <p className="aa-key-hint">
-              Ключ хешується через SHA-256 у вашому браузері й захищений Row-Level Security (RLS) у Supabase.
+              Самостійне створення ключів вимкнено. Дійсний ключ відкриває ШІ-бота та хмарну синхронізацію в Supabase.
             </p>
           </div>
         ) : (

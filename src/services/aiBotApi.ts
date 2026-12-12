@@ -258,6 +258,7 @@ export async function askAiAssistant(params: {
   alarms: AlarmItem[];
   geminiApiKey?: string;
   n8nWebhookUrl?: string;
+  accessKeyHash?: string;
 }): Promise<AiReply> {
   const n8nUrl = params.n8nWebhookUrl?.trim() ?? '';
   const apiKey = params.geminiApiKey?.trim() ?? '';
@@ -279,9 +280,13 @@ export async function askAiAssistant(params: {
   // 0. Серверний OpenRouter Haiku 5.5 (ключ зберігається на сервері Render / у .env, не в браузері!)
   if (!isNative && !apiKey && !n8nUrl) {
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (params.accessKeyHash) {
+        headers['x-alarm-key-hash'] = params.accessKeyHash;
+      }
       const res = await fetch(`${apiBase}/api/openrouter-chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: 'anthropic/claude-haiku-5.5',
           max_tokens: 500,
@@ -497,9 +502,13 @@ export async function askAiAssistant(params: {
   // 3. Живий безкоштовний ШІ без ключа (/api/ai-free -> text.pollinations.ai) для відповідей на будь-які питання
   try {
     const freeEndpoint = isNative ? 'https://text.pollinations.ai/' : '/api/ai-free';
+    const freeHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (!isNative && params.accessKeyHash) {
+      freeHeaders['x-alarm-key-hash'] = params.accessKeyHash;
+    }
     const res = await fetch(freeEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: freeHeaders,
       body: JSON.stringify({
         model: 'openai',
         messages: [

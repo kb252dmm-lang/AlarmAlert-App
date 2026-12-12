@@ -32,6 +32,43 @@ const PORT = Number(process.env.PORT || 10000);
 const OPENROUTER_API_KEY = (process.env.OPENROUTER_API_KEY || '').trim();
 const ORS_API_KEY = (process.env.ORS_API_KEY || '').trim();
 const KEEP_ALIVE_URL = (process.env.RENDER_EXTERNAL_URL || process.env.KEEP_ALIVE_URL || '').trim().replace(/\/$/, '');
+const SUPABASE_URL = (process.env.VITE_SUPABASE_URL || 'https://ljpwhvbczlyqzhfqsgww.supabase.co').replace(/\/$/, '');
+const SUPABASE_KEY = (
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_PqQ98sHMWPHMk87q8Exhzg_-a0zfzM-'
+).trim();
+
+const KEY_HASH_PATTERN = /^[a-f0-9]{64}$/;
+const verifiedKeyCache = new Map();
+
+async function verifyActiveAccessKeyHash(rawHash) {
+  const keyHash = typeof rawHash === 'string' ? rawHash.trim().toLowerCase() : '';
+  if (!KEY_HASH_PATTERN.test(keyHash)) return false;
+  const cached = verifiedKeyCache.get(keyHash);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return cached.valid;
+  }
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/alarm_vaults?select=id&key_hash=eq.${keyHash}&limit=1`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: SUPABASE_KEY,
+          'x-client-info': keyHash,
+        },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!res.ok) return false;
+    const rows = await res.json();
+    const valid = Array.isArray(rows) && rows.length > 0 && Boolean(rows[0]?.id);
+    verifiedKeyCache.set(keyHash, { valid, expiresAt: now + (valid ? 30_000 : 5_000) });
+    return valid;
+  } catch {
+    return false;
+  }
+}
 
 const rozkladAgent = new https.Agent({
   keepAlive: true,
@@ -61,7 +98,10 @@ const MIME_TYPES = {
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, x-api-key, anthropic-version, x-alarm-key-hash',
+  );
 }
 
 function readRequestBody(req) {
@@ -210,6 +250,12 @@ async function handleOpenRouterProxy(req, res, upstreamUrl, timeoutMs) {
     res.end(JSON.stringify({ error: 'Method not allowed' }));
     return;
   }
+  const hasActiveKey = await verifyActiveAccessKeyHash(req.headers['x-alarm-key-hash']);
+  if (!hasActiveKey) {
+    res.statusCode = 403;
+    res.end(JSON.stringify({ error: 'Активуйте дійсний ключ доступу для використання ШІ-бота.' }));
+    return;
+  }
   const clientAuth = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
   const effectiveAuth = clientAuth || (OPENROUTER_API_KEY ? `Bearer ${OPENROUTER_API_KEY}` : '');
   if (!effectiveAuth) {
@@ -243,6 +289,12 @@ async function handleFreeAi(req, res) {
   if (req.method !== 'POST') {
     res.statusCode = 405;
     res.end('Method not allowed');
+    return;
+  }
+  const hasActiveKey = await verifyActiveAccessKeyHash(req.headers['x-alarm-key-hash']);
+  if (!hasActiveKey) {
+    res.statusCode = 403;
+    res.end('Активуйте дійсний ключ доступу для використання ШІ-бота.');
     return;
   }
   try {

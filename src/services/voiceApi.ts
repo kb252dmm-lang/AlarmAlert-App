@@ -101,6 +101,7 @@ export async function transcribeAudioWithGpt(params: {
   audioBlob: Blob;
   apiKey?: string;
   language?: string;
+  accessKeyHash?: string;
 }): Promise<VoiceTranscriptionResult> {
   const cleanKey = params.apiKey?.trim() ?? '';
   const wavBuffer = await convertBlobToPcmWav(params.audioBlob);
@@ -121,6 +122,9 @@ export async function transcribeAudioWithGpt(params: {
     };
     if (cleanKey) {
       headers.Authorization = `Bearer ${cleanKey}`;
+    }
+    if (!isNative && params.accessKeyHash) {
+      headers['x-alarm-key-hash'] = params.accessKeyHash;
     }
 
     const response = await fetch(endpoint, {

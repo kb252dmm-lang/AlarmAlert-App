@@ -39,24 +39,6 @@ export interface ConnectVaultResult {
   error?: string;
 }
 
-const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-export function generateAccessKey(): string {
-  const bytes = new Uint8Array(8);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  let raw = '';
-  for (let i = 0; i < 8; i += 1) {
-    raw += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
-  }
-  return `AA-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
-}
-
 export function normalizeAccessKey(input: string): string {
   return input
     .trim()
@@ -163,7 +145,7 @@ function buildHeaders(keyHash: string, extra?: Record<string, string>): Record<s
   };
 }
 
-export async function connectOrCreateVault(
+export async function verifyAndConnectVault(
   rawKey: string,
   localSnapshot: CloudVaultSnapshot,
 ): Promise<ConnectVaultResult> {
@@ -175,7 +157,7 @@ export async function connectOrCreateVault(
   try {
     const keyHash = await hashAccessKey(normalized);
 
-    // 1. Перевіряємо, чи вже є хмарний сейф із цим ключем
+    // Перевіряємо ТІЛЬКИ існуючий активний (непрострочений) ключ у Supabase — самостійне створення заборонено
     const selectRes = await fetch(
       `${SUPABASE_URL}/rest/v1/alarm_vaults?select=id,state,updated_at,expires_at&key_hash=eq.${keyHash}&limit=1`,
       {
@@ -195,71 +177,36 @@ export async function connectOrCreateVault(
       updated_at: string;
       expires_at?: string | null;
     }[];
-    if (rows.length > 0 && rows[0].id) {
-      const existing = rows[0];
-      const isFreshPreissued = !existing.state || !Array.isArray(existing.state.alarms);
-      if (isFreshPreissued) {
-        await fetch(`${SUPABASE_URL}/rest/v1/alarm_vaults?key_hash=eq.${keyHash}`, {
-          method: 'PATCH',
-          headers: buildHeaders(keyHash),
-          body: JSON.stringify({ state: localSnapshot }),
-          signal: AbortSignal.timeout(10000),
-        });
-        return {
-          ok: true,
-          mode: 'created',
-          vaultId: existing.id,
-          state: localSnapshot,
-          updatedAt: existing.updated_at,
-          expiresAt: existing.expires_at ?? null,
-        };
-      }
+    if (rows.length === 0 || !rows[0].id) {
+      return { ok: false, error: 'Невірний ключ доступу або термін його дії закінчився.' };
+    }
+
+    const existing = rows[0];
+    const isFreshPreissued = !existing.state || !Array.isArray(existing.state.alarms);
+    if (isFreshPreissued) {
+      await fetch(`${SUPABASE_URL}/rest/v1/alarm_vaults?key_hash=eq.${keyHash}`, {
+        method: 'PATCH',
+        headers: buildHeaders(keyHash),
+        body: JSON.stringify({ state: localSnapshot }),
+        signal: AbortSignal.timeout(10000),
+      });
       return {
         ok: true,
-        mode: 'loaded',
+        mode: 'created',
         vaultId: existing.id,
-        state: existing.state,
+        state: localSnapshot,
         updatedAt: existing.updated_at,
         expiresAt: existing.expires_at ?? null,
       };
     }
 
-    // 2. Якщо ключа ще немає — створюємо новий сейф із поточними будильниками
-    const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/alarm_vaults`, {
-      method: 'POST',
-      headers: buildHeaders(keyHash, { Prefer: 'return=representation' }),
-      body: JSON.stringify({
-        key_hash: keyHash,
-        state: localSnapshot,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (insertRes.status === 409) {
-      return { ok: false, error: 'Термін дії цього ключа закінчився.' };
-    }
-
-    if (!insertRes.ok) {
-      return { ok: false, error: `Не вдалося створити ключ у Supabase (HTTP ${insertRes.status}).` };
-    }
-
-    const created = (await insertRes.json()) as {
-      id: string;
-      state: CloudVaultSnapshot;
-      updated_at: string;
-      expires_at?: string | null;
-    }[];
-    if (created.length === 0) {
-      return { ok: false, error: 'Порожня відповідь від Supabase.' };
-    }
-
     return {
       ok: true,
-      mode: 'created',
-      vaultId: created[0].id,
-      state: created[0].state,
-      updatedAt: created[0].updated_at,
-      expiresAt: created[0].expires_at ?? null,
+      mode: 'loaded',
+      vaultId: existing.id,
+      state: existing.state,
+      updatedAt: existing.updated_at,
+      expiresAt: existing.expires_at ?? null,
     };
   } catch {
     return { ok: false, error: 'Немає звʼязку з Supabase. Перевірте інтернет.' };

@@ -11,11 +11,9 @@ import {
   rainyOutline,
   sparklesOutline,
   sunnyOutline,
-  volumeHighOutline,
-  volumeMuteOutline,
   walkOutline,
 } from 'ionicons/icons';
-import React, { useState } from 'react';
+import React from 'react';
 
 import { useAlarmStore } from '../context/useAlarmStore';
 import { getTranslations } from '../i18n/translations';
@@ -55,8 +53,8 @@ const SettingsPage: React.FC = () => {
     weather,
     routeSummary,
     accessKey,
+    isAccessKeyActive,
     cloudSyncStatus,
-    pushPermission,
     setGridDensity,
     setActiveTile,
     openMapPickerTab,
@@ -68,11 +66,7 @@ const SettingsPage: React.FC = () => {
     refreshLiveAlerts,
     refreshRoute,
     setAuthModalOpen,
-    enablePushNotifications,
-    sendTestPush,
   } = useAlarmStore();
-
-  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
 
   const t = getTranslations(settings.language);
   const locationSubtitle = formatLocationSubtitle(selectedLocation);
@@ -136,10 +130,10 @@ const SettingsPage: React.FC = () => {
     {
       id: 'bot',
       title: t.settings.aiBot,
-      subtitle: 'Haiku 5.5 · Голос',
+      subtitle: isAccessKeyActive ? 'Активний · Голос' : 'Потрібен ключ',
       icon: sparklesOutline,
-      accent: 'primary',
-      dotColor: 'blue',
+      accent: isAccessKeyActive ? 'primary' : 'muted',
+      dotColor: isAccessKeyActive ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('bot');
         router.push('/ai-bot');
@@ -176,32 +170,21 @@ const SettingsPage: React.FC = () => {
     {
       id: 'cloud-key',
       title: 'Ключ · Хмара',
-      subtitle: accessKey
-        ? cloudSyncStatus === 'synced'
-          ? `${accessKey.slice(0, 7)}… · OK`
-          : 'Синхронізація'
-        : 'Увійти за ключем',
-      icon: accessKey ? cloudDoneOutline : keyOutline,
-      accent: accessKey ? 'primary' : 'muted',
-      dotColor: accessKey ? 'blue' : undefined,
+      subtitle:
+        isAccessKeyActive && accessKey
+          ? cloudSyncStatus === 'synced'
+            ? `${accessKey.slice(0, 7)}… · OK`
+            : 'Синхронізація'
+          : 'Ввести ключ',
+      icon: isAccessKeyActive ? cloudDoneOutline : keyOutline,
+      accent: isAccessKeyActive ? 'primary' : 'muted',
+      dotColor: isAccessKeyActive ? 'blue' : undefined,
       onClick: () => {
         setActiveTile('cloud-key');
         setAuthModalOpen(true);
       },
     },
   ];
-
-  const handlePushTest = async (mode: 'loud' | 'silent') => {
-    const res = await sendTestPush(mode);
-    setPushFeedback(
-      res.delivered
-        ? mode === 'loud'
-          ? 'Гучний пуш зі звуком і вібрацією надіслано!'
-          : 'Тихий пуш (+5 хв, без звуку) надіслано у шторку.'
-        : 'Дозвольте сповіщення у браузері, щоб бачити системні пуші.',
-    );
-    window.setTimeout(() => setPushFeedback(null), 3500);
-  };
 
   return (
     <IonPage data-testid="settings-page">
@@ -280,53 +263,6 @@ const SettingsPage: React.FC = () => {
                 </button>
               );
             })}
-          </div>
-          {/* Smart Push Notifications Panel (Loud Ring / Silent +5 min Postpone) */}
-          <div className="aa-push-card" data-testid="push-controls-card">
-            <div className="aa-push-head">
-              <div className="aa-push-title-wrap">
-                <span className="aa-push-badge-icon">
-                  <IonIcon aria-hidden="true" icon={notificationsOutline} />
-                </span>
-                <div>
-                  <div className="aa-push-title">Розумні пуш-сповіщення</div>
-                  <div className="aa-push-sub">Дзвінок/відбій — зі звуком · Перенесення +5 хв — тихо</div>
-                </div>
-              </div>
-              {pushPermission !== 'granted' && (
-                <button
-                  className="aa-push-enable-btn"
-                  data-testid="enable-push-btn"
-                  onClick={() => void enablePushNotifications()}
-                  type="button"
-                >
-                  Увімкнути
-                </button>
-              )}
-            </div>
-
-            <div className="aa-push-actions">
-              <button
-                className="aa-push-test-btn aa-push-test-btn--loud"
-                data-testid="test-push-loud-btn"
-                onClick={() => void handlePushTest('loud')}
-                type="button"
-              >
-                <IonIcon aria-hidden="true" icon={volumeHighOutline} />
-                <span>Тест зі звуком</span>
-              </button>
-              <button
-                className="aa-push-test-btn aa-push-test-btn--silent"
-                data-testid="test-push-silent-btn"
-                onClick={() => void handlePushTest('silent')}
-                type="button"
-              >
-                <IonIcon aria-hidden="true" icon={volumeMuteOutline} />
-                <span>Тихий (+5 хв)</span>
-              </button>
-            </div>
-
-            {pushFeedback && <div className="aa-push-feedback">{pushFeedback}</div>}
           </div>
         </div>
       </IonContent>
