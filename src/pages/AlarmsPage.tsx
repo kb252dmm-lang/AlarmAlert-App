@@ -1,4 +1,4 @@
-import { IonContent, IonFabButton, IonIcon, IonPage, IonToggle, useIonRouter } from '@ionic/react';
+import { IonContent, IonFabButton, IonIcon, IonPage, IonSpinner, IonToggle, useIonRouter } from '@ionic/react';
 import {
   addOutline,
   chevronBackOutline,
@@ -6,17 +6,21 @@ import {
   closeOutline,
   notificationsOutline,
   rainy,
+  refreshOutline,
+  shareSocialOutline,
   snow,
   timeOutline,
   warning,
 } from 'ionicons/icons';
 import React, { useEffect, useRef, useState } from 'react';
 
+import AlarmDetailModal from '../components/AlarmDetailModal';
 import { useAlarmStore } from '../context/useAlarmStore';
-import { WEEK_DAYS, type ConditionKey } from '../data/mockAlarmData';
+import { WEEK_DAYS, type AlarmItem, type ConditionKey } from '../data/mockAlarmData';
 import { getTranslations } from '../i18n/translations';
 import { lookupOblastAlert } from '../services/alertsApi';
 import { formatLocationSubtitle } from '../services/geocodingApi';
+import { shareAlarmText } from '../services/nativeDevice';
 import { formatLocationDateTime } from '../services/weatherApi';
 import './AlarmsPage.css';
 
@@ -58,6 +62,8 @@ const AlarmsPage: React.FC = () => {
   const router = useIonRouter();
   const {
     alarms,
+    dataLoading,
+    dataError,
     activeDays,
     activeConditions,
     currentRegion,
@@ -68,7 +74,10 @@ const AlarmsPage: React.FC = () => {
     settings,
     toggleAlarm,
     addAlarm,
+    updateAlarm,
+    replaceAlarmInMemory,
     deleteAlarm,
+    refreshFromSupabase,
     triggerTestAlarm,
     toggleDay,
     toggleCondition,
@@ -81,6 +90,8 @@ const AlarmsPage: React.FC = () => {
   const [dialMinute, setDialMinute] = useState<number>(23);
   const [dayStartIdx, setDayStartIdx] = useState<number>(0);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  const [selectedAlarm, setSelectedAlarm] = useState<AlarmItem | null>(null);
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const activeRingRef = useRef<'hour' | 'minute' | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -173,11 +184,28 @@ const AlarmsPage: React.FC = () => {
     addAlarm(`${hourStr}:${minuteStr}`, locationSubtitle, activeConditions);
   };
 
+  const handleQuickShare = async (alarm: AlarmItem) => {
+    const condText =
+      alarm.conditions.length > 0 ? alarm.conditions.map((c) => CONDITION_ARIA[c]).join(', ') : 'без умов';
+    const res = await shareAlarmText({
+      title: `AlarmAlert · ${alarm.time}`,
+      text: `Будильник ${alarm.time} (${alarm.days})\n${alarm.label || alarm.locationLabel || locationSubtitle}\nУмови перенесення (+5 хв): ${condText}`,
+    });
+    setShareToast(
+      res.ok
+        ? res.source === 'clipboard'
+          ? 'Деталі будильника скопійовано.'
+          : 'Будильник поширено.'
+        : (res.error ?? 'Поширення скасовано.'),
+    );
+    window.setTimeout(() => setShareToast(null), 3000);
+  };
+
   return (
     <IonPage data-testid="alarms-page">
       <IonContent fullscreen className="aa-alarms-content">
         <div className="aa-screen aa-alarms-screen">
-          {/* Точний живий час і дата для вибраної точки на Google Maps */}
+          {/* Точний живий час і дата + кнопка оновлення з Supabase */}
           <div className="aa-live-clock-bar" data-testid="location-live-clock">
             <span className="aa-live-clock-left">
               <IonIcon aria-hidden="true" className="aa-live-clock-icon" icon={timeOutline} />
@@ -186,7 +214,18 @@ const AlarmsPage: React.FC = () => {
                 {liveClock.weekdayUa ? ` (${liveClock.weekdayUa})` : ''} · <strong>{liveClock.timeHHMMSS}</strong>
               </span>
             </span>
-            <span className="aa-live-clock-tz">{liveClock.timezone}</span>
+            <button
+              aria-label="Оновити будильники з Supabase"
+              className="aa-db-refresh-btn"
+              data-testid="alarms-refresh-db-btn"
+              disabled={dataLoading}
+              onClick={() => void refreshFromSupabase()}
+              title="Оновити дані з Supabase"
+              type="button"
+            >
+              <IonIcon aria-hidden="true" icon={refreshOutline} />
+              <span>БД</span>
+            </button>
           </div>
 
           {/* 1. Інтерактивний клікабельний подвійний циферблат (внутрішнє коло — години 0..23, зовнішнє — хвилини 0..59) */}
@@ -526,11 +565,49 @@ const AlarmsPage: React.FC = () => {
             </button>
           </div>
 
-          {/* 4. Alarm List */}
+          {/* 4. Alarm List (дані напряму з PostgreSQL Supabase) */}
           <div className="aa-alarms-list" data-testid="alarms-list">
+            {shareToast && (
+              <div className="aa-db-state-banner aa-db-state-banner--info" role="status">
+                {shareToast}
+              </div>
+            )}
+
+            {dataError && (
+              <div
+                className="aa-db-state-banner aa-db-state-banner--error"
+                data-testid="alarms-error-banner"
+                role="alert"
+              >
+                <span>{dataError}</span>
+                <button className="aa-db-retry-btn" onClick={() => void refreshFromSupabase()} type="button">
+                  Повторити
+                </button>
+              </div>
+            )}
+
+            {dataLoading && alarms.length === 0 && (
+              <div className="aa-db-empty-state" data-testid="alarms-loading-state">
+                <IonSpinner name="crescent" />
+                <span>Завантаження будильників із Supabase...</span>
+              </div>
+            )}
+
+            {!dataLoading && !dataError && alarms.length === 0 && (
+              <div className="aa-db-empty-state" data-testid="alarms-empty-state">
+                <span>Будильників ще немає. Оберіть час на циферблаті та натисніть «+».</span>
+              </div>
+            )}
+
             {alarms.map((alarm) => (
               <div className="aa-alarm-row" data-testid={`alarm-row-${alarm.time}`} key={alarm.id}>
-                <div className="aa-alarm-left">
+                <button
+                  className="aa-alarm-left aa-alarm-left-btn"
+                  data-testid={`open-alarm-detail-${alarm.time}`}
+                  onClick={() => setSelectedAlarm(alarm)}
+                  title="Відкрити деталі будильника (Supabase)"
+                  type="button"
+                >
                   <div className="aa-alarm-main-col">
                     <div className="aa-alarm-top-line">
                       <span className={`aa-alarm-time ${alarm.enabled ? '' : 'aa-alarm-time--off'}`}>{alarm.time}</span>
@@ -552,12 +629,24 @@ const AlarmsPage: React.FC = () => {
                       )}
                     </div>
                     <span className="aa-alarm-loc-sub">
-                      {alarm.locationLabel ?? locationSubtitle} · {alarm.days}
+                      {alarm.label && alarm.label !== alarm.locationLabel
+                        ? `${alarm.label} · ${alarm.days}`
+                        : `${alarm.locationLabel ?? locationSubtitle} · ${alarm.days}`}
                     </span>
                   </div>
-                </div>
+                </button>
 
                 <div className="aa-alarm-actions">
+                  <button
+                    aria-label={`Поділитися будильником ${alarm.time}`}
+                    className="aa-alarm-icon-btn aa-alarm-icon-btn--share"
+                    data-testid={`share-alarm-${alarm.time}`}
+                    onClick={() => void handleQuickShare(alarm)}
+                    title="Поділитися будильником"
+                    type="button"
+                  >
+                    <IonIcon aria-hidden="true" icon={shareSocialOutline} />
+                  </button>
                   <button
                     aria-label={`Перевірити дзвінок ${alarm.time}`}
                     className="aa-alarm-icon-btn aa-alarm-icon-btn--ring"
@@ -571,7 +660,7 @@ const AlarmsPage: React.FC = () => {
                   <button
                     aria-label={`Видалити будильник ${alarm.time}`}
                     className="aa-alarm-icon-btn aa-alarm-icon-btn--delete"
-                    onClick={() => deleteAlarm(alarm.id)}
+                    onClick={() => void deleteAlarm(alarm.id)}
                     title="Видалити будильник"
                     type="button"
                   >
@@ -589,6 +678,18 @@ const AlarmsPage: React.FC = () => {
           </div>
         </div>
       </IonContent>
+
+      <AlarmDetailModal
+        alarm={selectedAlarm}
+        key={selectedAlarm?.id ?? 'none'}
+        onClose={() => setSelectedAlarm(null)}
+        onDelete={deleteAlarm}
+        onSave={updateAlarm}
+        onSyncedFromDb={(fresh) => {
+          replaceAlarmInMemory(fresh);
+          setSelectedAlarm(fresh);
+        }}
+      />
     </IonPage>
   );
 };

@@ -1,7 +1,6 @@
 import { IonContent, IonFooter, IonIcon, IonPage, useIonRouter } from '@ionic/react';
 import {
   imageOutline,
-  keyOutline,
   lockClosedOutline,
   micOutline,
   rainyOutline,
@@ -32,16 +31,8 @@ const CONDITION_ICON: Record<ConditionKey, string> = {
 
 const AiBotPage: React.FC = () => {
   const router = useIonRouter();
-  const {
-    messages,
-    settings,
-    isBotLoading,
-    isAccessKeyActive,
-    accessKeyHash,
-    setAuthModalOpen,
-    sendBotPrompt,
-    applySmartAlarm,
-  } = useAlarmStore();
+  const { messages, settings, isBotLoading, authUser, sendBotPrompt, applySmartAlarm } = useAlarmStore();
+  const isSignedIn = Boolean(authUser);
   const t = getTranslations(settings.language);
 
   const [inputText, setInputText] = useState('');
@@ -53,8 +44,8 @@ const AiBotPage: React.FC = () => {
   const speechRecRef = useRef<SpeechRecognitionInstance | null>(null);
 
   const handleSend = async (overrideText?: string) => {
-    if (!isAccessKeyActive) {
-      setAuthModalOpen(true);
+    if (!isSignedIn) {
+      setErrorText('Увійдіть в акаунт Supabase, щоб користуватися ШІ-помічником.');
       return;
     }
     const textToSend = overrideText ?? inputText;
@@ -121,8 +112,8 @@ const AiBotPage: React.FC = () => {
   };
 
   const handleToggleVoiceInput = async () => {
-    if (!isAccessKeyActive) {
-      setAuthModalOpen(true);
+    if (!isSignedIn) {
+      setErrorText('Увійдіть в акаунт Supabase, щоб користуватися голосовим вводом.');
       return;
     }
     setErrorText(null);
@@ -157,7 +148,6 @@ const AiBotPage: React.FC = () => {
           void transcribeAudioWithGpt({
             audioBlob,
             language: settings.language === 'en' ? 'en' : 'uk',
-            accessKeyHash: accessKeyHash ?? undefined,
           })
             .then((res) => {
               setInputText('');
@@ -187,7 +177,7 @@ const AiBotPage: React.FC = () => {
     <IonPage data-testid="ai-bot-page">
       <IonContent fullscreen className="aa-bot-content">
         <div className="aa-bot-stream" data-testid="chat-stream">
-          {!isAccessKeyActive ? (
+          {!isSignedIn ? (
             <div className="aa-bot-empty aa-bot-locked" data-testid="ai-bot-locked">
               <div className="aa-bot-avatar-wrap aa-bot-avatar-wrap--lg aa-bot-avatar-wrap--locked">
                 <IonIcon
@@ -196,19 +186,10 @@ const AiBotPage: React.FC = () => {
                   icon={lockClosedOutline}
                 />
               </div>
-              <p className="aa-bot-empty-title">Доступ до ШІ-бота закрито</p>
+              <p className="aa-bot-empty-title">Потрібна авторизація Supabase</p>
               <p className="aa-bot-empty-sub">
-                Активуйте дійсний ключ доступу, щоб спілкуватися з ШІ-помічником і користуватися голосовим вводом.
+                Увійдіть в обліковий запис, щоб спілкуватися з ШІ-помічником і зберігати історію в хмарі.
               </p>
-              <button
-                className="aa-bot-unlock-btn"
-                data-testid="open-key-modal-from-bot"
-                onClick={() => setAuthModalOpen(true)}
-                type="button"
-              >
-                <IonIcon aria-hidden="true" icon={keyOutline} />
-                <span>Ввести ключ доступу</span>
-              </button>
             </div>
           ) : (
             <>
@@ -332,14 +313,14 @@ const AiBotPage: React.FC = () => {
             aria-label="Повідомлення для ШІ-помічника"
             className="aa-composer-input"
             data-testid="bot-input"
-            disabled={!isAccessKeyActive}
+            disabled={!isSignedIn}
             onChange={(e) => {
               setInputText(e.target.value);
               if (errorText) setErrorText(null);
             }}
             placeholder={
-              !isAccessKeyActive
-                ? 'Активуйте ключ доступу для ШІ-бота...'
+              !isSignedIn
+                ? 'Увійдіть в акаунт для ШІ-бота...'
                 : isRecording
                   ? 'Говоріть у мікрофон...'
                   : t.bot.placeholder
@@ -354,7 +335,7 @@ const AiBotPage: React.FC = () => {
               aria-pressed={isRecording}
               className={`aa-action-btn aa-action-btn--red ${isRecording ? 'aa-action-btn--recording' : ''}`}
               data-testid="bot-voice-btn"
-              disabled={!isAccessKeyActive || isTranscribing}
+              disabled={!isSignedIn || isTranscribing}
               onClick={() => void handleToggleVoiceInput()}
               title="Голосовий ввід"
               type="button"
@@ -366,7 +347,7 @@ const AiBotPage: React.FC = () => {
               aria-label="Надіслати"
               className="aa-action-btn aa-action-btn--blue"
               data-testid="bot-send-btn"
-              disabled={!isAccessKeyActive || isBotLoading}
+              disabled={!isSignedIn || isBotLoading}
               type="submit"
             >
               <IonIcon aria-hidden="true" className="aa-action-icon" icon={send} />

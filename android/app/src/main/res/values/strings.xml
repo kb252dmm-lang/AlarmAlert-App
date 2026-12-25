@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AlarmAlert</string>
+    <string name="title_activity_main">AlarmAlert</string>
+    <string name="package_name">com.alarmalert.app</string>
+    <string name="custom_url_scheme">com.alarmalert.app</string>
+</resources>

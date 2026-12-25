@@ -1,11 +1,7 @@
+import { Capacitor } from '@capacitor/core';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  MOCK_INITIAL_ALARMS,
-  MOCK_INITIAL_LESSONS,
-  MOCK_INITIAL_MESSAGES,
-  MOCK_INITIAL_SETTINGS,
-  MOCK_REGIONS,
   WEEK_DAYS,
   type AlarmItem,
   type AppSettingsState,
@@ -21,7 +17,21 @@ import { UKRAINE_OBLASTS } from '../data/ukraineOblasts';
 import { askAiAssistant } from '../services/aiBotApi';
 import { addMinutesToHHMM, evaluateAlarmConditions, type SkippedAlarmNotice } from '../services/alarmEvaluator';
 import { fetchLiveUkraineAlerts, lookupOblastAlert, type AlertsSnapshot } from '../services/alertsApi';
-import { DEFAULT_SELECTED_LOCATION, formatLocationSubtitle, type SelectedLocation } from '../services/geocodingApi';
+import {
+  DEFAULT_SELECTED_LOCATION,
+  formatLocationSubtitle,
+  reverseGeocodeUa,
+  type SelectedLocation,
+} from '../services/geocodingApi';
+import { getDevicePosition } from '../services/nativeDevice';
+import {
+  getOneSignalStatus,
+  initOneSignalNative,
+  loginOneSignalUser,
+  logoutOneSignalUser,
+  requestOneSignalPermission,
+  type OneSignalStatus,
+} from '../services/oneSignalService';
 import {
   getPushPermissionState,
   registerPushServiceWorker,
@@ -30,124 +40,188 @@ import {
   type PushPermissionState,
 } from '../services/pushService';
 import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
-import { playTestChime, startAlarmLoop, stopAlarmLoop, unlockAudioContext } from '../services/soundService';
+import { startAlarmLoop, stopAlarmLoop, unlockAudioContext } from '../services/soundService';
+import { supabase } from '../services/supabaseClient';
 import {
-  fetchCloudPushEvents,
-  hashAccessKey,
-  logCloudPushEvent,
-  normalizeAccessKey,
-  saveVaultState,
-  verifyAndConnectVault,
-  type CloudPushEvent,
-  type CloudVaultSnapshot,
-} from '../services/supabaseSync';
+  deleteUserAlarm,
+  fetchSharedRegions,
+  fetchUserAlarms,
+  fetchUserChatMessages,
+  fetchUserSettings,
+  insertUserAlarm,
+  insertUserChatMessage,
+  updateUserAlarm,
+  upsertUserSettings,
+} from '../services/supabaseData';
 import { fetchLiveWeather, formatLocationDateTime, type WeatherResult } from '../services/weatherApi';
 
-import { AlarmStoreContext, type CloudSyncStatus } from './useAlarmStore';
+import { AlarmStoreContext, type AuthUserInfo } from './useAlarmStore';
 
-export const STORAGE_KEY = 'alarmalert_state_v4';
-export const LOCATION_SYNC_CHANNEL = 'alarmalert_location_sync_v4';
-export const ACCESS_KEY_STORAGE = 'alarmalert_access_key_v1';
+const MELODIES = ['Тихий схід', 'Мʼякий дзвін', 'Ранковий пульс', 'Кришталевий тон'];
 
-interface PersistedState {
-  alarms?: AlarmItem[];
-  activeDays?: DayCode[];
-  activeConditions?: ConditionKey[];
-  messages?: ChatMessage[];
-  lessons?: LessonItem[];
-  settings?: Partial<AppSettingsState>;
+const DEFAULT_FALLBACK_REGION: RegionOption = {
+  name: 'Житомирський р-н',
+  nameEn: 'Zhytomyr District',
+  oblastNameUa: 'Житомирська область',
+  shortSubtitle: 'Житомирська обл. · Житомирський р-н',
+  temperature: '—',
+  hasActiveAlert: false,
+  lat: DEFAULT_SELECTED_LOCATION.lat,
+  lon: DEFAULT_SELECTED_LOCATION.lon,
+  startLonLat: [DEFAULT_SELECTED_LOCATION.lon, DEFAULT_SELECTED_LOCATION.lat],
+};
+
+const DEFAULT_SETTINGS: AppSettingsState = {
+  regionIndex: 0,
+  selectedLocation: DEFAULT_SELECTED_LOCATION,
+  alertsEnabled: true,
+  weatherEnabled: true,
+  vibrationEnabled: true,
+  melody: 'Тихий схід',
+  themeLabel: 'Світла',
+  gridDensity: '3x3',
+  activeTileId: 'location',
+  language: 'uk',
+  transportProfile: 'foot-walking',
+  orsApiKey: '',
+  orsWebhookUrl: '',
+  geminiApiKey: '',
+  voiceApiKey: '',
+  n8nWebhookUrl: '',
+};
+
+const DEFAULT_ONESIGNAL_STATUS: OneSignalStatus = {
+  isNative: Capacitor.isNativePlatform(),
+  configured: false,
+  initialized: false,
+  permissionGranted: false,
+  subscriptionId: null,
+};
+
+function buildInitialAlertsSnapshot(): AlertsSnapshot {
+  const oblastAlerts: Record<string, boolean> = {};
+  for (const ob of UKRAINE_OBLASTS) {
+    oblastAlerts[ob.nameUa] = ob.nameUa === 'Донецька область' || ob.nameUa === 'Луганська область';
+  }
+  return {
+    oblastAlerts,
+    source: 'Cached Fallback',
+    updatedAt: '—',
+  };
 }
 
-function loadPersistedState(): PersistedState {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as PersistedState;
-  } catch {
-    return {};
+function formatDaysLabel(days: DayCode[]): string {
+  if (days.length === 7) return 'Щодня';
+  if (
+    days.length === 5 &&
+    days.includes('Пн') &&
+    days.includes('Вт') &&
+    days.includes('Ср') &&
+    days.includes('Чт') &&
+    days.includes('Пт')
+  ) {
+    return 'Пн–Пт';
   }
-}
-
-const JS_DAY_TO_UA = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-
-function doesAlarmMatchToday(days: string, jsDay: number): boolean {
-  const clean = days.trim();
-  if (!clean || clean.includes('Щодня') || clean.includes('Сьогодні') || clean.includes('Відкладено')) {
-    return true;
-  }
-  if (clean.includes('Пн–Пт') || clean.includes('Пн-Пт')) {
-    return jsDay >= 1 && jsDay <= 5;
-  }
-  if (clean.includes('Сб–Нд') || clean.includes('Сб-Нд')) {
-    return jsDay === 0 || jsDay === 6;
-  }
-  const todayCode = JS_DAY_TO_UA[jsDay];
-  return clean.includes(todayCode);
+  if (days.length === 0) return 'Одноразово';
+  return days.join(', ');
 }
 
 function formatNowHHMM(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function buildInitialAlertsSnapshot(): AlertsSnapshot {
-  const map: Record<string, boolean> = {};
-  for (const o of UKRAINE_OBLASTS) {
-    map[o.nameUa] = o.isAlertDefault;
-  }
-  return {
-    oblastAlerts: map,
-    source: 'Cached Fallback',
-    updatedAt: '06:23:00',
+function doesAlarmMatchToday(daysLabel: string, jsDay: number): boolean {
+  const dayCodeByJs: Record<number, DayCode> = {
+    0: 'Нд',
+    1: 'Пн',
+    2: 'Вт',
+    3: 'Ср',
+    4: 'Чт',
+    5: 'Пт',
+    6: 'Сб',
   };
+  const todayCode = dayCodeByJs[jsDay];
+  const lower = daysLabel.toLowerCase();
+  if (
+    lower.includes('щодня') ||
+    lower.includes('сьогодні') ||
+    lower.includes('одноразово') ||
+    lower.includes('відкладено')
+  ) {
+    return true;
+  }
+  if (lower.includes('пн–пт') || lower.includes('пн-пт')) {
+    return jsDay >= 1 && jsDay <= 5;
+  }
+  return daysLabel.includes(todayCode);
+}
+
+function localizeAuthError(rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes('invalid login credentials')) {
+    return 'Невірна електронна пошта або пароль.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Підтвердіть електронну пошту за посиланням у листі перед входом.';
+  }
+  if (lower.includes('user already registered')) {
+    return 'Користувач із такою поштою вже зареєстрований. Спробуйте увійти.';
+  }
+  if (lower.includes('password should be at least')) {
+    return 'Пароль має містити щонайменше 6 символів.';
+  }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'Провайдер Google OAuth ще не активований у панелі Supabase (Authentication → Providers → Google).';
+  }
+  if (lower.includes('rate limit')) {
+    return 'Забагато спроб. Зачекайте хвилину та повторіть.';
+  }
+  return rawMessage;
 }
 
 export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initial = useMemo(() => loadPersistedState(), []);
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
 
-  const [alarms, setAlarms] = useState<AlarmItem[]>(initial.alarms ?? MOCK_INITIAL_ALARMS);
-  const [activeDays, setActiveDays] = useState<DayCode[]>(initial.activeDays ?? ['Пн', 'Вт', 'Ср', 'Пт']);
-  const [activeConditions, setActiveConditions] = useState<ConditionKey[]>(
-    initial.activeConditions ?? ['alert', 'rain'],
-  );
-  const [messages, setMessages] = useState<ChatMessage[]>(initial.messages ?? MOCK_INITIAL_MESSAGES);
-  const [lessons, setLessons] = useState<LessonItem[]>(initial.lessons ?? MOCK_INITIAL_LESSONS);
-  const [settings, setSettings] = useState<AppSettingsState>(() => {
-    const merged = {
-      ...MOCK_INITIAL_SETTINGS,
-      ...(initial.settings ?? {}),
-    };
-    if (!merged.selectedLocation || !merged.selectedLocation.oblastShort) {
-      merged.selectedLocation = DEFAULT_SELECTED_LOCATION;
-    }
-    return merged;
-  });
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const [regions, setRegions] = useState<RegionOption[]>([]);
+  const [alarms, setAlarms] = useState<AlarmItem[]>([]);
+  const [activeDays, setActiveDays] = useState<DayCode[]>(['Пн', 'Вт', 'Ср', 'Пт']);
+  const [activeConditions, setActiveConditions] = useState<ConditionKey[]>(['alert', 'rain']);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [lessons, setLessons] = useState<LessonItem[]>([]);
+  const [settings, setSettings] = useState<AppSettingsState>(DEFAULT_SETTINGS);
+
+  const [isAccountModalOpen, setAccountModalOpen] = useState<boolean>(false);
+  const [pushPermission, setPushPermission] = useState<PushPermissionState>(() => getPushPermissionState());
+  const [oneSignalStatus, setOneSignalStatus] = useState<OneSignalStatus>(DEFAULT_ONESIGNAL_STATUS);
 
   const selectedLocation = settings.selectedLocation ?? DEFAULT_SELECTED_LOCATION;
 
-  const currentRegion: RegionOption = useMemo(() => {
-    const base = MOCK_REGIONS[settings.regionIndex] ?? MOCK_REGIONS[0];
-    const sub = formatLocationSubtitle(selectedLocation);
+  const currentRegion = useMemo<RegionOption>(() => {
+    const base = regions[settings.regionIndex] ?? regions[0] ?? DEFAULT_FALLBACK_REGION;
     return {
       ...base,
-      name: sub,
-      nameEn: sub,
-      oblastNameUa: selectedLocation.oblast,
-      shortSubtitle: sub,
+      name: selectedLocation.raion || selectedLocation.oblastShort || base.name,
+      oblastNameUa: selectedLocation.oblast || base.oblastNameUa,
+      shortSubtitle: formatLocationSubtitle(selectedLocation),
       lat: selectedLocation.lat,
       lon: selectedLocation.lon,
       startLonLat: [selectedLocation.lon, selectedLocation.lat],
     };
-  }, [selectedLocation, settings.regionIndex]);
+  }, [regions, selectedLocation, settings.regionIndex]);
 
   const [weather, setWeather] = useState<WeatherResult>({
-    temperatureC: 1,
-    temperatureLabel: currentRegion.temperature,
+    temperatureC: 0,
+    temperatureLabel: '—',
     isRaining: false,
     isFreezing: false,
     timezone: 'Europe/Kyiv',
     source: 'Fallback',
-    updatedAt: '06:23',
+    updatedAt: '—',
   });
   const [alertsSnapshot, setAlertsSnapshot] = useState<AlertsSnapshot>(buildInitialAlertsSnapshot);
   const [routeSummary, setRouteSummary] = useState<RouteSummary>({
@@ -161,34 +235,19 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isRouteLoading, setIsRouteLoading] = useState(false);
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
   const [skippedNotice, setSkippedNotice] = useState<SkippedAlarmNotice | null>(null);
-  const [accessKey, setAccessKey] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const saved = window.localStorage.getItem(ACCESS_KEY_STORAGE);
-      return saved ? normalizeAccessKey(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [cloudVaultId, setCloudVaultId] = useState<string | null>(null);
-  const [accessKeyHash, setAccessKeyHash] = useState<string | null>(null);
-  const [accessKeyExpiresAt, setAccessKeyExpiresAt] = useState<string | null>(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => (accessKey ? 'syncing' : 'local'));
-  const isAccessKeyActive = Boolean(accessKey && cloudVaultId && accessKeyHash);
-  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
-  const [cloudPushEvents, setCloudPushEvents] = useState<CloudPushEvent[]>([]);
-  const [isAuthModalOpen, setAuthModalOpen] = useState(false);
-  const [pushPermission, setPushPermission] = useState<PushPermissionState>(() => getPushPermissionState());
+
   const triggeredMinuteKeysRef = useRef<Set<string>>(new Set());
   const prevOblastAlertRef = useRef<boolean | null>(null);
-  const isHydratingCloudRef = useRef(false);
+  const isHydratingSettingsRef = useRef<boolean>(false);
+  const hasLoadedSettingsRef = useRef<boolean>(false);
 
-  // Реєструємо Service Worker для системних пуш-сповіщень при старті
+  // Реєстрація Service Worker + ініціалізація OneSignal SDK на нативній платформі
   useEffect(() => {
     void registerPushServiceWorker();
+    void initOneSignalNative().then(() => getOneSignalStatus().then(setOneSignalStatus));
   }, []);
 
-  // Розблоковуємо аудіо при першому кліку користувача, щоб будильник гарантовано заграв вчасно
+  // Розблокування Web Audio API на першій взаємодії користувача
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleUnlock = () => unlockAudioContext();
@@ -200,7 +259,193 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, []);
 
-  // Головна перевірка живих API тривоги та погоди для конкретної області перед дзвінком
+  const clearPrivateMemory = useCallback(() => {
+    stopAlarmLoop();
+    setRingingAlarm(null);
+    setSkippedNotice(null);
+    setAlarms([]);
+    setMessages([]);
+    setLessons([]);
+    setRegions([]);
+    setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
+    setActiveConditions(['alert', 'rain']);
+    setSettings(DEFAULT_SETTINGS);
+    setDataError(null);
+    setDataLoading(false);
+    hasLoadedSettingsRef.current = false;
+  }, []);
+
+  // Завантаження ВСІХ прикладних даних із PostgreSQL Supabase для поточного користувача
+  const loadUserDataFromSupabase = useCallback(async (userId: string) => {
+    setDataLoading(true);
+    setDataError(null);
+    isHydratingSettingsRef.current = true;
+    try {
+      const [dbRegions, dbAlarms, dbSettings, dbMessages] = await Promise.all([
+        fetchSharedRegions(),
+        fetchUserAlarms(),
+        fetchUserSettings(userId),
+        fetchUserChatMessages(),
+      ]);
+
+      setRegions(dbRegions);
+      setAlarms(dbAlarms);
+      setMessages(dbMessages);
+
+      if (dbSettings) {
+        setSettings((prev) => ({
+          ...prev,
+          ...dbSettings.settings,
+        }));
+        setActiveDays(dbSettings.activeDays);
+        setActiveConditions(dbSettings.activeConditions);
+      } else {
+        setSettings(DEFAULT_SETTINGS);
+        setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
+        setActiveConditions(['alert', 'rain']);
+        // Створюємо початковий рядок налаштувань для нового користувача в Supabase
+        await upsertUserSettings(userId, DEFAULT_SETTINGS, ['Пн', 'Вт', 'Ср', 'Пт'], ['alert', 'rain']);
+      }
+      hasLoadedSettingsRef.current = true;
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Не вдалося завантажити дані з Supabase.');
+    } finally {
+      setDataLoading(false);
+      window.setTimeout(() => {
+        isHydratingSettingsRef.current = false;
+      }, 250);
+    }
+  }, []);
+
+  // Підписка на сесію Supabase Auth
+  useEffect(() => {
+    let active = true;
+
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const session = data.session;
+        if (session?.user) {
+          setAuthUser({ id: session.user.id, email: session.user.email ?? null });
+          setAuthToken(session.access_token);
+          void loadUserDataFromSupabase(session.user.id);
+          void loginOneSignalUser(session.user.id).then(() => getOneSignalStatus().then(setOneSignalStatus));
+        } else {
+          setAuthUser(null);
+          setAuthToken(null);
+          clearPrivateMemory();
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthUser(null);
+        setAuthToken(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (session?.user) {
+        setAuthUser({ id: session.user.id, email: session.user.email ?? null });
+        setAuthToken(session.access_token);
+        void loadUserDataFromSupabase(session.user.id);
+        void loginOneSignalUser(session.user.id).then(() => getOneSignalStatus().then(setOneSignalStatus));
+      } else {
+        setAuthUser(null);
+        setAuthToken(null);
+        clearPrivateMemory();
+        void logoutOneSignalUser();
+      }
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [clearPrivateMemory, loadUserDataFromSupabase]);
+
+  // Автозбереження змін user_settings у PostgreSQL Supabase (debounce 500 мс)
+  useEffect(() => {
+    if (!authUser || !hasLoadedSettingsRef.current || isHydratingSettingsRef.current) return undefined;
+    const timer = window.setTimeout(() => {
+      void upsertUserSettings(authUser.id, settings, activeDays, activeConditions).catch((err) => {
+        setDataError(err instanceof Error ? err.message : 'Помилка збереження налаштувань у Supabase.');
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeConditions, activeDays, authUser, settings]);
+
+  const refreshFromSupabase = useCallback(async () => {
+    if (!authUser) return;
+    await loadUserDataFromSupabase(authUser.id);
+  }, [authUser, loadUserDataFromSupabase]);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        return { ok: false, error: localizeAuthError(error.message) };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Немає звʼязку із сервером Supabase Auth.' };
+    }
+  }, []);
+
+  const signUpWithEmail = useCallback(async (email: string, password: string) => {
+    try {
+      const redirectTo =
+        typeof window !== 'undefined' && !Capacitor.isNativePlatform() ? `${window.location.origin}/alarms` : undefined;
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      });
+      if (error) {
+        return { ok: false, error: localizeAuthError(error.message) };
+      }
+      return { ok: true, needsEmailConfirmation: !data.session };
+    } catch {
+      return { ok: false, error: 'Немає звʼязку із сервером Supabase Auth.' };
+    }
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    try {
+      const redirectTo = Capacitor.isNativePlatform()
+        ? 'com.alarmalert.app://auth-callback'
+        : typeof window !== 'undefined'
+          ? `${window.location.origin}/alarms`
+          : undefined;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      if (error) {
+        return { ok: false, error: localizeAuthError(error.message) };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Не вдалося розпочати авторизацію Google.' };
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut().catch(() => undefined);
+    await logoutOneSignalUser();
+    setAuthUser(null);
+    setAuthToken(null);
+    clearPrivateMemory();
+  }, [clearPrivateMemory]);
+
+  // Перевірка живих API тривоги та погоди перед спрацюванням будильника
   const evaluateAndTriggerAlarm = useCallback(
     async (alarm: AlarmItem) => {
       const targetLat = alarm.lat ?? selectedLocation.lat;
@@ -239,21 +484,15 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       if (!evaluation.shouldRing) {
-        // Умова активна (тривога в області / дощ / мороз ≤ -5°C): НЕ скасовуємо, а переносимо на +5 хвилин!
         stopAlarmLoop();
         setRingingAlarm(null);
         const postponedToTime = addMinutesToHHMM(alarm.time, 5);
         setAlarms((prev) =>
-          prev.map((item) =>
-            item.id === alarm.id
-              ? {
-                  ...item,
-                  time: postponedToTime,
-                  enabled: true,
-                }
-              : item,
-          ),
+          prev.map((item) => (item.id === alarm.id ? { ...item, time: postponedToTime, enabled: true } : item)),
         );
+        if (authUser && !alarm.id.startsWith('test-')) {
+          void updateUserAlarm(alarm.id, { time: postponedToTime, enabled: true }).catch(() => undefined);
+        }
         setSkippedNotice({
           alarm: { ...alarm, time: postponedToTime },
           originalTime: alarm.time,
@@ -263,7 +502,6 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           temperatureLabel: effectiveWeather.temperatureLabel,
           timestamp: formatNowHHMM(new Date()),
         });
-        // Тихе пуш-сповіщення БЕЗ звуку (щоб не будити користувача під час тривоги/дощу/морозу)
         void sendSmartPush({
           kind: 'postponed_silent',
           title: `Будильник ${alarm.time} перенесено на ${postponedToTime} (+5 хв)`,
@@ -271,22 +509,12 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           tag: `postpone-${alarm.id}`,
           vibrationEnabled: false,
         });
-        if (accessKey && cloudVaultId) {
-          void logCloudPushEvent(accessKey, cloudVaultId, {
-            event_type: 'postponed_silent',
-            alarm_time: alarm.time,
-            postponed_to: postponedToTime,
-            sound_enabled: false,
-            reason: evaluation.reasons.join(' · '),
-          }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
-        }
         return;
       }
 
       setSkippedNotice(null);
       setRingingAlarm(alarm);
       startAlarmLoop(settings.melody, settings.vibrationEnabled);
-      // Гучне пуш-сповіщення ЗІ ЗВУКОМ і вібрацією при спрацюванні будильника
       void sendSmartPush({
         kind: 'ring',
         title: `Будильник ${alarm.time} — AlarmAlert`,
@@ -295,20 +523,10 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         melodyName: settings.melody,
         vibrationEnabled: settings.vibrationEnabled,
       });
-      if (accessKey && cloudVaultId) {
-        void logCloudPushEvent(accessKey, cloudVaultId, {
-          event_type: 'ring',
-          alarm_time: alarm.time,
-          postponed_to: null,
-          sound_enabled: true,
-          reason: alarm.locationLabel ?? currentRegion.name,
-        }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
-      }
     },
     [
-      accessKey,
       alertsSnapshot,
-      cloudVaultId,
+      authUser,
       currentRegion.name,
       selectedLocation.lat,
       selectedLocation.lon,
@@ -321,9 +539,9 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ],
   );
 
-  // Реальний планувальник будильників (перевірка щосекунди за системним годинником)
+  // Реальний планувальник будильників
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === 'undefined' || !authUser) return undefined;
 
     const checkAlarms = () => {
       if (ringingAlarm) return;
@@ -349,216 +567,185 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     checkAlarms();
     const timerId = window.setInterval(checkAlarms, 1000);
     return () => window.clearInterval(timerId);
-  }, [alarms, evaluateAndTriggerAlarm, ringingAlarm]);
-
-  useEffect(() => () => stopAlarmLoop(), []);
-
-  // Збереження стану в localStorage
-  useEffect(() => {
-    try {
-      const payload: PersistedState = {
-        alarms,
-        activeDays,
-        activeConditions,
-        messages,
-        lessons,
-        settings,
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [alarms, activeDays, activeConditions, messages, lessons, settings]);
-
-  // Міжвкладкова синхронізація вибраної точки з Google Карти (/map-picker)
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEY && event.newValue) {
-        try {
-          const parsed = JSON.parse(event.newValue) as PersistedState;
-          const nextLoc = parsed.settings?.selectedLocation;
-          if (nextLoc && nextLoc.oblastShort) {
-            setSettings((prev) => ({
-              ...prev,
-              activeTileId: 'location',
-              selectedLocation: nextLoc,
-            }));
-          }
-        } catch {
-          // Ignore malformed JSON
-        }
-      }
-    };
-
-    window.addEventListener('storage', handleStorage);
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel(LOCATION_SYNC_CHANNEL);
-      channel.onmessage = (msg: MessageEvent<{ type?: string; location?: SelectedLocation }>) => {
-        if (msg.data?.type === 'LOCATION_UPDATED' && msg.data.location) {
-          const nextLoc = msg.data.location;
-          setSettings((prev) => ({
-            ...prev,
-            activeTileId: 'location',
-            selectedLocation: nextLoc,
-          }));
-        }
-      };
-    }
-
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      channel?.close();
-    };
-  }, []);
+  }, [alarms, authUser, evaluateAndTriggerAlarm, ringingAlarm]);
 
   const refreshLiveWeather = useCallback(async () => {
-    const res = await fetchLiveWeather(currentRegion.lat, currentRegion.lon);
-    setWeather(res);
-  }, [currentRegion.lat, currentRegion.lon]);
+    const result = await fetchLiveWeather(selectedLocation.lat, selectedLocation.lon);
+    setWeather(result);
+  }, [selectedLocation.lat, selectedLocation.lon]);
 
   const refreshLiveAlerts = useCallback(async () => {
-    const snap = await fetchLiveUkraineAlerts();
-    setAlertsSnapshot(snap);
+    const snapshot = await fetchLiveUkraineAlerts();
+    setAlertsSnapshot(snapshot);
   }, []);
 
   const refreshRoute = useCallback(
-    async (profileOverride?: TransportProfile, keyOverride?: string, webhookOverride?: string) => {
+    async (overrideProfile?: TransportProfile) => {
       setIsRouteLoading(true);
       try {
-        const res = await fetchCommuteRoute({
-          startCoords: currentRegion.startLonLat,
-          profile: profileOverride ?? settings.transportProfile,
-          orsApiKey: keyOverride ?? settings.orsApiKey,
-          orsWebhookUrl: webhookOverride ?? settings.orsWebhookUrl,
+        const result = await fetchCommuteRoute({
+          startCoords: [selectedLocation.lon, selectedLocation.lat],
+          profile: overrideProfile ?? settings.transportProfile,
+          orsApiKey: settings.orsApiKey,
+          orsWebhookUrl: settings.orsWebhookUrl,
         });
-        setRouteSummary(res);
+        setRouteSummary(result);
       } finally {
         setIsRouteLoading(false);
       }
     },
-    [currentRegion.startLonLat, settings.orsApiKey, settings.orsWebhookUrl, settings.transportProfile],
+    [selectedLocation.lat, selectedLocation.lon, settings.orsApiKey, settings.orsWebhookUrl, settings.transportProfile],
   );
 
-  // Початкове та реактивне завантаження живих API (Open-Meteo, Alerts, Route)
   useEffect(() => {
+    if (!authUser) return undefined;
     let active = true;
-    void fetchLiveWeather(currentRegion.lat, currentRegion.lon).then((res) => {
-      if (active) {
-        setWeather(res);
-      }
+    void fetchLiveWeather(selectedLocation.lat, selectedLocation.lon).then((result) => {
+      if (active) setWeather(result);
     });
+    return () => {
+      active = false;
+    };
+  }, [authUser, selectedLocation.lat, selectedLocation.lon]);
+
+  useEffect(() => {
+    if (!authUser) return undefined;
+    let active = true;
+    const pull = () => {
+      void fetchLiveUkraineAlerts().then((snapshot) => {
+        if (active) setAlertsSnapshot(snapshot);
+      });
+    };
+    pull();
+    const timer = window.setInterval(pull, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser || alertsSnapshot.source !== 'Ubilling Live API') return;
+    const isNowAlert = lookupOblastAlert(alertsSnapshot.oblastAlerts, selectedLocation.oblast);
+    if (prevOblastAlertRef.current === true && !isNowAlert) {
+      void sendSmartPush({
+        kind: 'alert_lifted',
+        title: `Відбій тривоги · ${selectedLocation.oblast}`,
+        body: 'Загроза минула — розумні будильники знову активні.',
+        tag: `alert-lifted-${selectedLocation.oblast}`,
+        melodyName: settings.melody,
+        vibrationEnabled: settings.vibrationEnabled,
+      });
+    }
+    prevOblastAlertRef.current = isNowAlert;
+  }, [alertsSnapshot, authUser, selectedLocation.oblast, settings.melody, settings.vibrationEnabled]);
+
+  useEffect(() => {
+    if (!authUser) return undefined;
+    let active = true;
     void fetchCommuteRoute({
-      startCoords: currentRegion.startLonLat,
+      startCoords: [selectedLocation.lon, selectedLocation.lat],
       profile: settings.transportProfile,
       orsApiKey: settings.orsApiKey,
       orsWebhookUrl: settings.orsWebhookUrl,
-    }).then((res) => {
-      if (active) {
-        setRouteSummary(res);
-      }
+    }).then((result) => {
+      if (active) setRouteSummary(result);
     });
     return () => {
       active = false;
     };
   }, [
-    currentRegion.lat,
-    currentRegion.lon,
-    currentRegion.startLonLat,
+    authUser,
+    selectedLocation.lat,
+    selectedLocation.lon,
     settings.orsApiKey,
     settings.orsWebhookUrl,
     settings.transportProfile,
   ]);
 
-  useEffect(() => {
-    let active = true;
-    const pollAlerts = () => {
-      void fetchLiveUkraineAlerts().then((snap) => {
-        if (!active) return;
-        const isNowAlert = lookupOblastAlert(snap.oblastAlerts, selectedLocation.oblast);
-        if (prevOblastAlertRef.current === true && !isNowAlert && skippedNotice) {
-          // Відбій тривоги після перенесення будильника — надсилаємо пуш ЗІ ЗВУКОМ
-          void sendSmartPush({
-            kind: 'alert_lifted',
-            title: `Відбій тривоги · ${selectedLocation.oblast}`,
-            body: `Будильник ${skippedNotice.postponedToTime} готовий до спрацювання.`,
-            tag: 'alert-lifted',
-            melodyName: settings.melody,
-            vibrationEnabled: settings.vibrationEnabled,
-          });
-          if (accessKey && cloudVaultId) {
-            void logCloudPushEvent(accessKey, cloudVaultId, {
-              event_type: 'alert_lifted',
-              alarm_time: skippedNotice.postponedToTime,
-              postponed_to: null,
-              sound_enabled: true,
-              reason: `Відбій тривоги (${selectedLocation.oblast})`,
-            }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
-          }
-        }
-        prevOblastAlertRef.current = isNowAlert;
-        setAlertsSnapshot(snap);
-      });
-    };
-    pollAlerts();
-    const timerId = window.setInterval(pollAlerts, 30_000);
-    return () => {
-      active = false;
-      window.clearInterval(timerId);
-    };
-  }, [accessKey, cloudVaultId, selectedLocation.oblast, settings.melody, settings.vibrationEnabled, skippedNotice]);
-
-  const toggleAlarm = useCallback((id: string) => {
-    unlockAudioContext();
-    setAlarms((prev) => prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item)));
-  }, []);
+  const toggleAlarm = useCallback(
+    (id: string) => {
+      const target = alarms.find((a) => a.id === id);
+      if (!target) return;
+      const nextEnabled = !target.enabled;
+      setAlarms((prev) => prev.map((item) => (item.id === id ? { ...item, enabled: nextEnabled } : item)));
+      if (authUser) {
+        void updateUserAlarm(id, { enabled: nextEnabled }).catch((err) => {
+          setDataError(err instanceof Error ? err.message : 'Не вдалося оновити будильник.');
+          setAlarms((prev) => prev.map((item) => (item.id === id ? { ...item, enabled: target.enabled } : item)));
+        });
+      }
+    },
+    [alarms, authUser],
+  );
 
   const addAlarm = useCallback(
     (time: string, label?: string, conditions?: ConditionKey[]) => {
-      unlockAudioContext();
-      void requestPushPermission().then(setPushPermission);
-      const cleanTime = time.trim() || '07:30';
+      if (!authUser) return;
+      const cleanTime = time.trim() || '07:00';
       const chosenConditions = conditions ?? activeConditions;
-      const orderedDays = WEEK_DAYS.filter((d) => activeDays.includes(d));
-      const isWeekdaysOnly =
-        orderedDays.length === 5 &&
-        orderedDays.every((d) => d === 'Пн' || d === 'Вт' || d === 'Ср' || d === 'Чт' || d === 'Пт');
-      const isWeekendOnly = orderedDays.length === 2 && orderedDays[0] === 'Сб' && orderedDays[1] === 'Нд';
-      const daysLabel =
-        orderedDays.length === 7 || orderedDays.length === 0
-          ? 'Щодня'
-          : isWeekdaysOnly
-            ? 'Пн–Пт'
-            : isWeekendOnly
-              ? 'Сб–Нд'
-              : orderedDays.join(', ');
+      const daysLabel = formatDaysLabel(activeDays);
       const locSubtitle = formatLocationSubtitle(selectedLocation);
-
-      setAlarms((prev) => [
-        {
-          id: `alarm-${Date.now()}`,
-          time: cleanTime,
-          label: label?.trim() || locSubtitle,
-          locationLabel: locSubtitle,
-          oblastNameUa: selectedLocation.oblast,
-          lat: selectedLocation.lat,
-          lon: selectedLocation.lon,
-          enabled: true,
-          conditions: [...chosenConditions],
-          days: daysLabel,
-        },
-        ...prev,
-      ]);
+      const draft: Omit<AlarmItem, 'id'> = {
+        time: cleanTime,
+        label: label?.trim() || locSubtitle,
+        locationLabel: locSubtitle,
+        oblastNameUa: selectedLocation.oblast,
+        lat: selectedLocation.lat,
+        lon: selectedLocation.lon,
+        enabled: true,
+        conditions: [...chosenConditions],
+        days: daysLabel,
+      };
+      setDataError(null);
+      void insertUserAlarm(authUser.id, draft)
+        .then((created) => {
+          setAlarms((prev) => [created, ...prev]);
+        })
+        .catch((err) => {
+          setDataError(err instanceof Error ? err.message : 'Не вдалося створити будильник у Supabase.');
+        });
     },
-    [activeConditions, activeDays, selectedLocation],
+    [activeConditions, activeDays, authUser, selectedLocation],
   );
 
-  const deleteAlarm = useCallback((id: string) => {
-    setAlarms((prev) => prev.filter((item) => item.id !== id));
+  const updateAlarm = useCallback(
+    async (
+      id: string,
+      patch: Partial<Pick<AlarmItem, 'time' | 'label' | 'days' | 'conditions' | 'enabled'>>,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!authUser) return { ok: false, error: 'Увійдіть в акаунт.' };
+      try {
+        const updated = await updateUserAlarm(id, patch);
+        setAlarms((prev) => prev.map((item) => (item.id === id ? updated : item)));
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Помилка оновлення в Supabase.';
+        setDataError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [authUser],
+  );
+
+  const replaceAlarmInMemory = useCallback((fresh: AlarmItem) => {
+    setAlarms((prev) => prev.map((item) => (item.id === fresh.id ? fresh : item)));
   }, []);
+
+  const deleteAlarm = useCallback(
+    async (id: string) => {
+      const backup = alarms;
+      setAlarms((prev) => prev.filter((item) => item.id !== id));
+      if (!authUser) return;
+      try {
+        await deleteUserAlarm(id);
+      } catch (err) {
+        setAlarms(backup);
+        setDataError(err instanceof Error ? err.message : 'Не вдалося видалити будильник із Supabase.');
+      }
+    },
+    [alarms, authUser],
+  );
 
   const dismissRingingAlarm = useCallback(() => {
     stopAlarmLoop();
@@ -572,28 +759,30 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const snoozeRingingAlarm = useCallback(
     (minutes = 5) => {
       stopAlarmLoop();
+      if (!authUser) {
+        setRingingAlarm(null);
+        return;
+      }
       const target = new Date(Date.now() + minutes * 60_000);
       const snoozeTime = formatNowHHMM(target);
       const locSubtitle = ringingAlarm?.locationLabel || formatLocationSubtitle(selectedLocation);
       const conds = ringingAlarm?.conditions ?? ['alert'];
-      setAlarms((prev) => [
-        {
-          id: `snooze-${Date.now()}`,
-          time: snoozeTime,
-          label: `Відкладено (+${minutes} хв)`,
-          locationLabel: locSubtitle,
-          oblastNameUa: ringingAlarm?.oblastNameUa ?? selectedLocation.oblast,
-          lat: ringingAlarm?.lat ?? selectedLocation.lat,
-          lon: ringingAlarm?.lon ?? selectedLocation.lon,
-          enabled: true,
-          conditions: [...conds],
-          days: `Відкладено (+${minutes} хв)`,
-        },
-        ...prev,
-      ]);
+      void insertUserAlarm(authUser.id, {
+        time: snoozeTime,
+        label: `Відкладено (+${minutes} хв)`,
+        locationLabel: locSubtitle,
+        oblastNameUa: ringingAlarm?.oblastNameUa ?? selectedLocation.oblast,
+        lat: ringingAlarm?.lat ?? selectedLocation.lat,
+        lon: ringingAlarm?.lon ?? selectedLocation.lon,
+        enabled: true,
+        conditions: [...conds],
+        days: `Відкладено (+${minutes} хв)`,
+      })
+        .then((created) => setAlarms((prev) => [created, ...prev]))
+        .catch(() => undefined);
       setRingingAlarm(null);
     },
-    [ringingAlarm, selectedLocation],
+    [authUser, ringingAlarm, selectedLocation],
   );
 
   const triggerTestAlarm = useCallback(
@@ -625,8 +814,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const current = prev[0] ?? 'Пн';
       const idx = WEEK_DAYS.indexOf(current);
       const nextIdx = (idx + direction + WEEK_DAYS.length) % WEEK_DAYS.length;
-      const nextDay = WEEK_DAYS[nextIdx];
-      return prev.includes(nextDay) ? prev : [...prev, nextDay];
+      return [WEEK_DAYS[nextIdx]];
     });
   }, []);
 
@@ -637,82 +825,60 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const resetConditions = useCallback(() => {
-    setActiveConditions(['alert', 'rain']);
+    setActiveConditions([]);
   }, []);
 
   const applySmartAlarm = useCallback(
     (chip: SmartAlarmChip) => {
+      if (!authUser) return;
       const locSubtitle = formatLocationSubtitle(selectedLocation);
-      setAlarms((prev) => {
-        const existing = prev.find((item) => item.time === chip.time);
-        if (existing) {
-          return prev.map((item) =>
-            item.time === chip.time
-              ? {
-                  ...item,
-                  enabled: true,
-                  conditions: chip.conditions,
-                  days: chip.days,
-                  locationLabel: locSubtitle,
-                  oblastNameUa: selectedLocation.oblast,
-                  lat: selectedLocation.lat,
-                  lon: selectedLocation.lon,
-                }
-              : item,
-          );
-        }
-        return [
-          {
-            id: `alarm-${chip.time.replace(':', '')}-${Date.now()}`,
-            time: chip.time,
-            label: locSubtitle,
-            locationLabel: locSubtitle,
-            oblastNameUa: selectedLocation.oblast,
-            lat: selectedLocation.lat,
-            lon: selectedLocation.lon,
-            enabled: true,
-            conditions: chip.conditions,
-            days: chip.days,
-          },
-          ...prev,
-        ];
-      });
+      void insertUserAlarm(authUser.id, {
+        time: chip.time,
+        label: 'Створено ШІ-помічником',
+        locationLabel: locSubtitle,
+        oblastNameUa: selectedLocation.oblast,
+        lat: selectedLocation.lat,
+        lon: selectedLocation.lon,
+        enabled: true,
+        conditions: [...chip.conditions],
+        days: chip.days,
+      })
+        .then((created) => setAlarms((prev) => [created, ...prev]))
+        .catch((err) => setDataError(err instanceof Error ? err.message : 'Помилка збереження будильника.'));
     },
-    [selectedLocation],
+    [authUser, selectedLocation],
   );
 
   const sendBotPrompt = useCallback(
     async (rawText: string): Promise<{ ok: boolean; error?: string }> => {
-      if (!isAccessKeyActive || !accessKeyHash) {
-        return {
-          ok: false,
-          error: 'Для доступу до ШІ-бота активуйте дійсний ключ доступу.',
-        };
+      if (!authUser) {
+        return { ok: false, error: 'Увійдіть в акаунт Supabase, щоб користуватися ШІ-помічником.' };
       }
       const trimmed = rawText.trim();
       if (!trimmed) {
-        return {
-          ok: false,
-          error: 'Введіть повідомлення або запишіть голос для ШІ-помічника.',
-        };
+        return { ok: false, error: 'Введіть повідомлення або запишіть голос для ШІ-помічника.' };
       }
 
       const nowTime = new Date().toLocaleTimeString('uk-UA', {
         hour: '2-digit',
         minute: '2-digit',
       });
-      const userMsg: ChatMessage = {
-        id: `user-${Date.now()}`,
+      const historySnapshot = messages.map((m) => ({ sender: m.sender, text: m.text }));
+      setIsBotLoading(true);
+
+      const userDraft: Omit<ChatMessage, 'id'> = {
         sender: 'user',
         text: trimmed,
         timestamp: nowTime,
       };
-      const historySnapshot = messages.map((m) => ({ sender: m.sender, text: m.text }));
-      setMessages((prev) => [...prev, userMsg]);
-      setIsBotLoading(true);
+      try {
+        const savedUserMsg = await insertUserChatMessage(authUser.id, userDraft);
+        setMessages((prev) => [...prev, savedUserMsg]);
+      } catch {
+        setMessages((prev) => [...prev, { ...userDraft, id: `user-${Date.now()}` }]);
+      }
 
       const isRegionAlert = lookupOblastAlert(alertsSnapshot.oblastAlerts, selectedLocation.oblast);
-
       const locDateTime = formatLocationDateTime(weather.timezone, new Date());
 
       try {
@@ -728,28 +894,33 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           alarms,
           geminiApiKey: settings.geminiApiKey,
           n8nWebhookUrl: settings.n8nWebhookUrl,
-          accessKeyHash,
+          supabaseAccessToken: authToken ?? undefined,
         });
 
-        const botMsg: ChatMessage = {
-          id: `bot-${Date.now() + 1}`,
+        const botDraft: Omit<ChatMessage, 'id'> = {
           sender: 'bot',
           text: reply.text,
           timestamp: nowTime,
           providerBadge: reply.provider,
           smartAlarmChip: reply.chip,
         };
-        setMessages((prev) => [...prev, botMsg]);
+        try {
+          const savedBotMsg = await insertUserChatMessage(authUser.id, botDraft);
+          setMessages((prev) => [...prev, savedBotMsg]);
+        } catch {
+          setMessages((prev) => [...prev, { ...botDraft, id: `bot-${Date.now()}` }]);
+        }
 
         if (reply.action?.type === 'delete') {
-          const targetTime = reply.action.time;
-          setAlarms((prev) => prev.filter((item) => item.time !== targetTime));
+          const target = alarms.find((item) => item.time === reply.action?.time);
+          if (target) {
+            void deleteAlarm(target.id);
+          }
         } else if (reply.action?.type === 'toggle') {
-          const targetTime = reply.action.time;
-          const nextEnabled = reply.action.enabled ?? false;
-          setAlarms((prev) =>
-            prev.map((item) => (item.time === targetTime ? { ...item, enabled: nextEnabled } : item)),
-          );
+          const target = alarms.find((item) => item.time === reply.action?.time);
+          if (target) {
+            void updateAlarm(target.id, { enabled: reply.action.enabled ?? false });
+          }
         } else if (reply.chip) {
           applySmartAlarm(reply.chip);
         }
@@ -760,37 +931,62 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     },
     [
-      accessKeyHash,
       alarms,
       alertsSnapshot.oblastAlerts,
       applySmartAlarm,
+      authToken,
+      authUser,
       currentRegion.name,
-      isAccessKeyActive,
+      deleteAlarm,
       messages,
       routeSummary.durationMin,
       selectedLocation.oblast,
       settings.geminiApiKey,
       settings.n8nWebhookUrl,
+      updateAlarm,
       weather.temperatureLabel,
       weather.timezone,
     ],
   );
 
   const addLesson = useCallback((lesson: Omit<LessonItem, 'id'>) => {
-    setLessons((prev) => [...prev, { ...lesson, id: `les-${Date.now()}` }]);
+    setLessons((prev) => [...prev, { ...lesson, id: `lesson-${Date.now()}` }]);
   }, []);
 
   const deleteLesson = useCallback((id: string) => {
-    setLessons((prev) => prev.filter((item) => item.id !== id));
+    setLessons((prev) => prev.filter((l) => l.id !== id));
   }, []);
 
-  const setGridDensity = useCallback((gridDensity: GridDensity) => {
-    setSettings((prev) => ({ ...prev, gridDensity }));
+  const setGridDensity = useCallback((density: GridDensity) => {
+    setSettings((prev) => ({ ...prev, gridDensity: density }));
   }, []);
 
-  const setActiveTile = useCallback((activeTileId: string) => {
-    setSettings((prev) => ({ ...prev, activeTileId }));
+  const setActiveTile = useCallback((tileId: string) => {
+    setSettings((prev) => ({ ...prev, activeTileId: tileId }));
   }, []);
+
+  const cycleRegion = useCallback(() => {
+    const list = regions.length > 0 ? regions : [DEFAULT_FALLBACK_REGION];
+    setSettings((prev) => {
+      const nextIdx = (prev.regionIndex + 1) % list.length;
+      const nextRegion = list[nextIdx];
+      return {
+        ...prev,
+        regionIndex: nextIdx,
+        activeTileId: 'location',
+        selectedLocation: {
+          displayName: `${nextRegion.name}, ${nextRegion.oblastNameUa}`,
+          oblast: nextRegion.oblastNameUa,
+          oblastShort: nextRegion.oblastNameUa.replace(/область/i, 'обл.').trim(),
+          raion: nextRegion.name,
+          raionShort: nextRegion.name,
+          settlement: nextRegion.name,
+          lat: nextRegion.lat,
+          lon: nextRegion.lon,
+        },
+      };
+    });
+  }, [regions]);
 
   const setSelectedLocation = useCallback((location: SelectedLocation) => {
     setSettings((prev) => ({
@@ -798,83 +994,57 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       activeTileId: 'location',
       selectedLocation: location,
     }));
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel(LOCATION_SYNC_CHANNEL);
-        ch.postMessage({ type: 'LOCATION_UPDATED', location });
-        ch.close();
-      } catch {
-        // Ignore BroadcastChannel errors
-      }
-    }
   }, []);
 
   const openMapPickerTab = useCallback(() => {
-    setSettings((prev) => ({ ...prev, activeTileId: 'location' }));
-    if (typeof window !== 'undefined') {
-      window.open('/map-picker', '_blank');
+    if (typeof window === 'undefined') return;
+    if (Capacitor.isNativePlatform()) {
+      window.location.href = '/map-picker';
+      return;
+    }
+    const url = `${window.location.origin}/map-picker`;
+    const popup = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!popup) {
+      window.location.href = url;
     }
   }, []);
 
-  const cycleRegion = useCallback(() => {
-    setSettings((prev) => {
-      const nextIndex = (prev.regionIndex + 1) % MOCK_REGIONS.length;
-      const preset = MOCK_REGIONS[nextIndex];
-      const parts = preset.shortSubtitle.split('·').map((s) => s.trim());
-      const nextLoc: SelectedLocation = {
-        oblast: preset.oblastNameUa,
-        oblastShort: parts[0] || preset.oblastNameUa,
-        raion: preset.name,
-        raionShort: parts[1] || preset.name,
-        settlement: preset.name,
-        lat: preset.lat,
-        lon: preset.lon,
-      };
-      return {
-        ...prev,
-        activeTileId: 'location',
-        regionIndex: nextIndex,
-        selectedLocation: nextLoc,
-      };
-    });
-  }, []);
+  const locateWithDeviceGps = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const pos = await getDevicePosition();
+    if (!pos.ok || pos.lat === undefined || pos.lon === undefined) {
+      return { ok: false, message: pos.error ?? 'Не вдалося визначити GPS-локацію.' };
+    }
+    const geo = await reverseGeocodeUa(pos.lat, pos.lon);
+    setSelectedLocation(geo);
+    const label = formatLocationSubtitle(geo);
+    const accText = pos.accuracyMeters ? ` (±${pos.accuracyMeters} м)` : '';
+    return { ok: true, message: `GPS оновлено: ${label}${accText}` };
+  }, [setSelectedLocation]);
 
   const toggleSettingFlag = useCallback((key: 'alertsEnabled' | 'weatherEnabled' | 'vibrationEnabled') => {
-    setSettings((prev) => {
-      const nextVal = !prev[key];
-      if (key === 'vibrationEnabled' && nextVal && typeof navigator !== 'undefined') {
-        navigator.vibrate?.(80);
-      }
-      return { ...prev, [key]: nextVal };
-    });
+    setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   const cycleMelody = useCallback(() => {
     setSettings((prev) => {
-      const nextMelody = prev.melody === 'Тихий схід' ? 'М’який дзвін' : 'Тихий схід';
-      playTestChime(nextMelody);
-      return {
-        ...prev,
-        activeTileId: 'melody',
-        melody: nextMelody,
-      };
+      const idx = MELODIES.indexOf(prev.melody);
+      return { ...prev, melody: MELODIES[(idx + 1) % MELODIES.length], activeTileId: 'melody' };
     });
   }, []);
 
   const toggleThemeLabel = useCallback(() => {
     setSettings((prev) => ({
       ...prev,
+      themeLabel: prev.themeLabel === 'Світла' ? 'Авто' : 'Світла',
       activeTileId: 'theme',
-      themeLabel: prev.themeLabel === 'Світла' ? 'Контраст' : 'Світла',
     }));
   }, []);
 
   const toggleLanguage = useCallback(() => {
     setSettings((prev) => ({
       ...prev,
-      activeTileId: 'theme',
       language: prev.language === 'uk' ? 'en' : 'uk',
+      activeTileId: 'theme',
     }));
   }, []);
 
@@ -892,262 +1062,26 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [],
   );
 
-  const buildCloudSnapshot = useCallback(
-    (): CloudVaultSnapshot => ({
-      alarms,
-      activeDays,
-      activeConditions,
-      lessons,
-      settings: {
-        gridDensity: settings.gridDensity,
-        activeTileId: settings.activeTileId,
-        regionIndex: settings.regionIndex,
-        selectedLocation: settings.selectedLocation,
-        alertsEnabled: settings.alertsEnabled,
-        weatherEnabled: settings.weatherEnabled,
-        melody: settings.melody,
-        vibrationEnabled: settings.vibrationEnabled,
-        language: settings.language,
-        themeLabel: settings.themeLabel,
-        transportProfile: settings.transportProfile,
-      },
-      syncedAt: new Date().toISOString(),
-    }),
-    [activeConditions, activeDays, alarms, lessons, settings],
-  );
-
-  const applyCloudState = useCallback((cloud: CloudVaultSnapshot) => {
-    isHydratingCloudRef.current = true;
-    if (Array.isArray(cloud.alarms) && cloud.alarms.length > 0) setAlarms(cloud.alarms);
-    if (Array.isArray(cloud.activeDays) && cloud.activeDays.length > 0) setActiveDays(cloud.activeDays);
-    if (Array.isArray(cloud.activeConditions)) setActiveConditions(cloud.activeConditions);
-    if (Array.isArray(cloud.lessons) && cloud.lessons.length > 0) setLessons(cloud.lessons);
-    if (cloud.settings) {
-      setSettings((prev) => ({
-        ...prev,
-        ...cloud.settings,
-        selectedLocation: cloud.settings.selectedLocation?.oblastShort
-          ? cloud.settings.selectedLocation
-          : prev.selectedLocation,
-      }));
-    }
-    window.setTimeout(() => {
-      isHydratingCloudRef.current = false;
-    }, 300);
-  }, []);
-
-  // Автоперевірка збереженого ключа Supabase при завантаженні сторінки (видалений/прострочений ключ анулюється)
-  useEffect(() => {
-    if (!accessKey || cloudVaultId) return undefined;
-    let active = true;
-    void Promise.all([verifyAndConnectVault(accessKey, buildCloudSnapshot()), hashAccessKey(accessKey)]).then(
-      ([res, keyHash]) => {
-        if (!active) return;
-        if (res.ok && res.vaultId) {
-          setCloudVaultId(res.vaultId);
-          setAccessKeyHash(keyHash);
-          setAccessKeyExpiresAt(res.expiresAt ?? null);
-          setCloudSyncStatus('synced');
-          setLastCloudSyncAt(formatNowHHMM(new Date()));
-          if (res.mode === 'loaded' && res.state) {
-            applyCloudState(res.state);
-          }
-          void fetchCloudPushEvents(accessKey, res.vaultId).then((events) => {
-            if (active) setCloudPushEvents(events);
-          });
-        } else {
-          // Ключ видалено або термін його дії закінчився — блокуємо доступ і скидаємо локальну копію
-          setAccessKey(null);
-          setAccessKeyHash(null);
-          setCloudVaultId(null);
-          setAccessKeyExpiresAt(null);
-          setCloudSyncStatus('local');
-          try {
-            window.localStorage.removeItem(ACCESS_KEY_STORAGE);
-          } catch {
-            // Ignore storage error
-          }
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessKey, cloudVaultId]);
-
-  // Автоматичне збереження змін у Supabase із затримкою 900 мс
-  useEffect(() => {
-    if (!accessKey || !cloudVaultId || isHydratingCloudRef.current) return undefined;
-    const timer = window.setTimeout(() => {
-      setCloudSyncStatus('syncing');
-      void saveVaultState(accessKey, buildCloudSnapshot()).then((res) => {
-        if (res.ok) {
-          setCloudSyncStatus('synced');
-          setLastCloudSyncAt(formatNowHHMM(new Date()));
-        } else {
-          setCloudSyncStatus('error');
-        }
-      });
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [accessKey, activeConditions, activeDays, alarms, buildCloudSnapshot, cloudVaultId, settings]);
-
-  const connectAccessKey = useCallback(
-    async (rawKey: string): Promise<{ ok: boolean; mode?: 'loaded' | 'created'; error?: string }> => {
-      const clean = normalizeAccessKey(rawKey);
-      if (clean.length < 4) {
-        return { ok: false, error: 'Введіть ключ щонайменше з 4 символів.' };
-      }
-      setCloudSyncStatus('syncing');
-      const [res, keyHash] = await Promise.all([
-        verifyAndConnectVault(clean, buildCloudSnapshot()),
-        hashAccessKey(clean),
-      ]);
-      if (!res.ok || !res.vaultId) {
-        setCloudSyncStatus('local');
-        return { ok: false, error: res.error ?? 'Невірний ключ доступу або термін його дії закінчився.' };
-      }
-      setAccessKey(clean);
-      setAccessKeyHash(keyHash);
-      setCloudVaultId(res.vaultId);
-      setAccessKeyExpiresAt(res.expiresAt ?? null);
-      setCloudSyncStatus('synced');
-      setLastCloudSyncAt(formatNowHHMM(new Date()));
-      try {
-        window.localStorage.setItem(ACCESS_KEY_STORAGE, clean);
-      } catch {
-        // Ignore storage error
-      }
-      if (res.mode === 'loaded' && res.state) {
-        applyCloudState(res.state);
-      }
-      const events = await fetchCloudPushEvents(clean, res.vaultId);
-      setCloudPushEvents(events);
-      // Тихе пуш-сповіщення без звуку про активацію ключа
-      void sendSmartPush({
-        kind: 'info_silent',
-        title: 'AlarmAlert · Ключ активовано',
-        body: 'ШІ-бот розблоковано, синхронізацію з Supabase увімкнено.',
-        tag: 'sync-connected',
-      });
-      return { ok: true, mode: res.mode };
-    },
-    [applyCloudState, buildCloudSnapshot],
-  );
-
-  const syncCloudNow = useCallback(async () => {
-    if (!accessKey) return false;
-    setCloudSyncStatus('syncing');
-    const saved = await saveVaultState(accessKey, buildCloudSnapshot());
-    if (saved.ok) {
-      setCloudSyncStatus('synced');
-      setLastCloudSyncAt(formatNowHHMM(new Date()));
-      if (cloudVaultId) {
-        const events = await fetchCloudPushEvents(accessKey, cloudVaultId);
-        setCloudPushEvents(events);
-      }
-      return true;
-    }
-    setCloudSyncStatus('error');
-    return false;
-  }, [accessKey, buildCloudSnapshot, cloudVaultId]);
-
-  const disconnectAccessKey = useCallback(() => {
-    setAccessKey(null);
-    setAccessKeyHash(null);
-    setCloudVaultId(null);
-    setAccessKeyExpiresAt(null);
-    setCloudSyncStatus('local');
-    setLastCloudSyncAt(null);
-    setCloudPushEvents([]);
-    try {
-      window.localStorage.removeItem(ACCESS_KEY_STORAGE);
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
-
   const enablePushNotifications = useCallback(async () => {
     const perm = await requestPushPermission();
     setPushPermission(perm);
-    if (perm === 'granted') {
-      void sendSmartPush({
-        kind: 'info_silent',
-        title: 'Пуш-сповіщення AlarmAlert увімкнено',
-        body: 'Дзвінки та відбій — зі звуком; перенесення +5 хв — тихо без звуку.',
-        tag: 'push-enabled',
-      });
-    }
     return perm;
   }, []);
 
-  const sendTestPush = useCallback(
-    async (mode: 'loud' | 'silent') => {
-      unlockAudioContext();
-      let perm = getPushPermissionState();
-      if (perm === 'default') {
-        perm = await requestPushPermission();
-        setPushPermission(perm);
-      }
-      const nowTime = formatNowHHMM(new Date());
-      if (mode === 'loud') {
-        playTestChime(settings.melody);
-        const res = await sendSmartPush({
-          kind: 'ring',
-          title: `Будильник ${nowTime} — Тест зі звуком`,
-          body: `${formatLocationSubtitle(selectedLocation)} · Гучний пуш + вібрація`,
-          tag: 'test-loud-push',
-          melodyName: settings.melody,
-          vibrationEnabled: settings.vibrationEnabled,
-        });
-        if (accessKey && cloudVaultId) {
-          void logCloudPushEvent(accessKey, cloudVaultId, {
-            event_type: 'test_loud',
-            alarm_time: nowTime,
-            postponed_to: null,
-            sound_enabled: true,
-            reason: 'Тест гучного пуш-сповіщення',
-          }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
-        }
-        return res;
-      }
-      const postponedTo = addMinutesToHHMM(nowTime, 5);
-      const res = await sendSmartPush({
-        kind: 'postponed_silent',
-        title: `Будильник ${nowTime} перенесено на ${postponedTo} (+5 хв)`,
-        body: `Тихий пуш БЕЗ звуку · Тест автоперенесення при тривозі (${selectedLocation.oblast})`,
-        tag: 'test-silent-push',
-        vibrationEnabled: false,
-      });
-      if (accessKey && cloudVaultId) {
-        void logCloudPushEvent(accessKey, cloudVaultId, {
-          event_type: 'test_silent',
-          alarm_time: nowTime,
-          postponed_to: postponedTo,
-          sound_enabled: false,
-          reason: `Тихе перенесення +5 хв (${selectedLocation.oblast})`,
-        }).then(() => fetchCloudPushEvents(accessKey, cloudVaultId).then(setCloudPushEvents));
-      }
-      return res;
-    },
-    [accessKey, cloudVaultId, selectedLocation, settings.melody, settings.vibrationEnabled],
-  );
-
-  const resetAllLocalData = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(STORAGE_KEY);
-    }
-    setAlarms(MOCK_INITIAL_ALARMS);
-    setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
-    setActiveConditions(['alert', 'rain']);
-    setMessages(MOCK_INITIAL_MESSAGES);
-    setLessons(MOCK_INITIAL_LESSONS);
-    setSettings(MOCK_INITIAL_SETTINGS);
+  const requestNativePushPermission = useCallback(async () => {
+    const res = await requestOneSignalPermission();
+    const status = await getOneSignalStatus();
+    setOneSignalStatus(status);
+    return res;
   }, []);
 
   const value = useMemo(
     () => ({
+      authUser,
+      authLoading,
+      dataLoading,
+      dataError,
+      regions,
       alarms,
       activeDays,
       activeConditions,
@@ -1163,23 +1097,22 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skippedNotice,
       isBotLoading,
       isRouteLoading,
-      accessKey,
-      accessKeyHash,
-      accessKeyExpiresAt,
-      isAccessKeyActive,
-      cloudSyncStatus,
-      lastCloudSyncAt,
-      cloudPushEvents,
-      isAuthModalOpen,
+      isAccountModalOpen,
       pushPermission,
-      setAuthModalOpen,
-      connectAccessKey,
-      syncCloudNow,
-      disconnectAccessKey,
+      oneSignalStatus,
+      setAccountModalOpen,
+      signInWithEmail,
+      signUpWithEmail,
+      signInWithGoogle,
+      signOut,
+      refreshFromSupabase,
       enablePushNotifications,
-      sendTestPush,
+      requestNativePushPermission,
+      locateWithDeviceGps,
       toggleAlarm,
       addAlarm,
+      updateAlarm,
+      replaceAlarmInMemory,
       deleteAlarm,
       dismissRingingAlarm,
       dismissSkippedNotice,
@@ -1206,13 +1139,13 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       refreshLiveWeather,
       refreshLiveAlerts,
       refreshRoute,
-      resetAllLocalData,
     }),
     [
-      accessKey,
-      accessKeyHash,
-      accessKeyExpiresAt,
-      isAccessKeyActive,
+      authUser,
+      authLoading,
+      dataLoading,
+      dataError,
+      regions,
       alarms,
       activeDays,
       activeConditions,
@@ -1228,18 +1161,21 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skippedNotice,
       isBotLoading,
       isRouteLoading,
-      cloudSyncStatus,
-      lastCloudSyncAt,
-      cloudPushEvents,
-      isAuthModalOpen,
+      isAccountModalOpen,
       pushPermission,
-      connectAccessKey,
-      syncCloudNow,
-      disconnectAccessKey,
+      oneSignalStatus,
+      signInWithEmail,
+      signUpWithEmail,
+      signInWithGoogle,
+      signOut,
+      refreshFromSupabase,
       enablePushNotifications,
-      sendTestPush,
+      requestNativePushPermission,
+      locateWithDeviceGps,
       toggleAlarm,
       addAlarm,
+      updateAlarm,
+      replaceAlarmInMemory,
       deleteAlarm,
       dismissRingingAlarm,
       dismissSkippedNotice,
@@ -1266,7 +1202,6 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       refreshLiveWeather,
       refreshLiveAlerts,
       refreshRoute,
-      resetAllLocalData,
     ],
   );
 

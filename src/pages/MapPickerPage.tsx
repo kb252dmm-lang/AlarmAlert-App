@@ -25,6 +25,7 @@ import {
   type SearchPlaceResult,
   type SelectedLocation,
 } from '../services/geocodingApi';
+import { getDevicePosition } from '../services/nativeDevice';
 import './MapPickerPage.css';
 
 type GoogleLayerType = 'm' | 'y' | 'p';
@@ -460,22 +461,15 @@ const MapPickerPage: React.FC = () => {
     });
   };
 
-  const handleMyLocation = () => {
-    if (!navigator.geolocation) {
-      setGeoNotice('Геолокація не підтримується вашим браузером');
+  const handleMyLocation = async () => {
+    setGeoNotice('Визначаємо ваше розташування (GPS)...');
+    const pos = await getDevicePosition();
+    if (!pos.ok || pos.lat === undefined || pos.lon === undefined) {
+      setGeoNotice(pos.error ?? 'Доступ до геолокації заборонено — клікніть по карті вручну');
       return;
     }
-    setGeoNotice('Визначаємо ваше розташування...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGeoNotice(null);
-        void applyCoordinates(pos.coords.latitude, pos.coords.longitude, 14);
-      },
-      () => {
-        setGeoNotice('Доступ до геолокації заборонено — клікніть по карті вручну');
-      },
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
+    setGeoNotice(pos.accuracyMeters ? `GPS визначено (±${pos.accuracyMeters} м)` : null);
+    await applyCoordinates(pos.lat, pos.lon, 14);
   };
 
   const handleConfirmAndClose = () => {

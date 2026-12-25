@@ -95,12 +95,40 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
 };
 
+async function verifyActiveSupabaseSession(req) {
+  const jwt = typeof req.headers['x-supabase-token'] === 'string' ? req.headers['x-supabase-token'].trim() : '';
+  if (jwt.length > 20) {
+    const cacheKey = `jwt:${jwt.slice(-24)}`;
+    const cached = verifiedKeyCache.get(cacheKey);
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+      return cached.valid;
+    }
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        method: 'GET',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${jwt}`,
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      const valid = res.ok;
+      verifiedKeyCache.set(cacheKey, { valid, expiresAt: now + (valid ? 30_000 : 5_000) });
+      return valid;
+    } catch {
+      return false;
+    }
+  }
+  return verifyActiveAccessKeyHash(req.headers['x-alarm-key-hash']);
+}
+
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, x-api-key, anthropic-version, x-alarm-key-hash',
+    'Content-Type, Authorization, x-api-key, anthropic-version, x-alarm-key-hash, x-supabase-token',
   );
 }
 
@@ -250,10 +278,10 @@ async function handleOpenRouterProxy(req, res, upstreamUrl, timeoutMs) {
     res.end(JSON.stringify({ error: 'Method not allowed' }));
     return;
   }
-  const hasActiveKey = await verifyActiveAccessKeyHash(req.headers['x-alarm-key-hash']);
+  const hasActiveKey = await verifyActiveSupabaseSession(req);
   if (!hasActiveKey) {
     res.statusCode = 403;
-    res.end(JSON.stringify({ error: 'Активуйте дійсний ключ доступу для використання ШІ-бота.' }));
+    res.end(JSON.stringify({ error: 'Увійдіть в обліковий запис Supabase для використання ШІ-бота.' }));
     return;
   }
   const clientAuth = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
@@ -291,10 +319,10 @@ async function handleFreeAi(req, res) {
     res.end('Method not allowed');
     return;
   }
-  const hasActiveKey = await verifyActiveAccessKeyHash(req.headers['x-alarm-key-hash']);
+  const hasActiveKey = await verifyActiveSupabaseSession(req);
   if (!hasActiveKey) {
     res.statusCode = 403;
-    res.end('Активуйте дійсний ключ доступу для використання ШІ-бота.');
+    res.end('Увійдіть в обліковий запис Supabase для використання ШІ-бота.');
     return;
   }
   try {

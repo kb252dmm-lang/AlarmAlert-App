@@ -1,0 +1,205 @@
+.aa-account-modal {
+  --border-radius: 24px 24px 0 0;
+}
+
+.aa-account-sheet {
+  padding: 18px 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #ffffff;
+  color: var(--aa-text-primary);
+  overflow-y: auto;
+}
+
+.aa-account-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.aa-account-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aa-account-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--aa-soft-tint);
+  color: var(--aa-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+
+.aa-account-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.aa-account-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--aa-text-muted);
+}
+
+.aa-account-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid var(--aa-border);
+  background: var(--aa-surface-slate);
+  color: var(--aa-text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.aa-account-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.aa-account-alert--ok {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #15803d;
+}
+
+.aa-account-alert--err {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.aa-account-card {
+  padding: 13px;
+  border-radius: 16px;
+  background: var(--aa-surface-slate);
+  border: 1px solid var(--aa-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aa-account-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aa-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.aa-account-uid {
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 10.5px;
+  color: var(--aa-text-secondary);
+  word-break: break-all;
+}
+
+.aa-account-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.aa-account-section-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aa-text-primary);
+}
+
+.aa-account-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--aa-text-muted);
+}
+
+.aa-account-btn {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.aa-account-btn--primary {
+  border: 0;
+  background: var(--aa-primary);
+  color: #ffffff;
+}
+
+.aa-account-btn--soft {
+  border: 1px solid var(--aa-border-chip);
+  background: var(--aa-soft-tint);
+  color: var(--aa-primary);
+}
+
+.aa-account-btn--danger {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.aa-account-rls-form {
+  display: flex;
+  gap: 8px;
+}
+
+.aa-account-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--aa-border);
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--aa-text-primary);
+  outline: none;
+}
+
+.aa-account-rls-result {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid var(--aa-border);
+  color: var(--aa-text-primary);
+}

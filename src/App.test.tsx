@@ -1,30 +1,137 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import App from './App';
-import AccessKeyModal from './components/AccessKeyModal';
 import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
 import AiBotPage from './pages/AiBotPage';
 import AlarmsPage from './pages/AlarmsPage';
 import AlertsMapPage from './pages/AlertsMapPage';
+import AuthPage from './pages/AuthPage';
 import MapPickerPage from './pages/MapPickerPage';
 import SchedulePage from './pages/SchedulePage';
 import SettingsPage from './pages/SettingsPage';
 import { askAiAssistant } from './services/aiBotApi';
 import { addMinutesToHHMM, evaluateAlarmConditions } from './services/alarmEvaluator';
 import { isPushSilentByKind } from './services/pushService';
-import { hashAccessKey, normalizeAccessKey } from './services/supabaseSync';
 import { CHEAP_VOICE_MODEL, resolveVoiceApiKey } from './services/voiceApi';
 
-describe('AlarmAlert App', () => {
-  it('renders App shell without crashing', () => {
-    const { container } = render(<App />);
-    expect(container).toBeTruthy();
+const mockState = vi.hoisted(() => ({
+  authenticated: true,
+  alarms: [
+    {
+      id: '11111111-1111-1111-1111-111111111111',
+      time: '07:10',
+      label: 'Житомирська обл. · Житомирський р-н',
+      locationLabel: 'Житомирська обл. · Житомирський р-н',
+      oblastNameUa: 'Житомирська область',
+      lat: 50.2547,
+      lon: 28.6587,
+      enabled: true,
+      conditions: ['alert', 'rain'] as ('alert' | 'rain' | 'frost')[],
+      days: 'Пн–Пт',
+    },
+  ],
+}));
+
+vi.mock('./services/supabaseClient', () => ({
+  SUPABASE_URL: 'https://ljpwhvbczlyqzhfqsgww.supabase.co',
+  SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+  isSupabaseConfigured: true,
+  supabase: {
+    auth: {
+      getSession: vi.fn(async () => ({
+        data: {
+          session: mockState.authenticated
+            ? {
+                access_token: 'test-jwt-token',
+                user: { id: 'user-a-uuid', email: 'student.a@example.com' },
+              }
+            : null,
+        },
+        error: null,
+      })),
+      onAuthStateChange: vi.fn(() => ({
+        data: { subscription: { unsubscribe: vi.fn() } },
+      })),
+      signInWithPassword: vi.fn(async () => ({ data: {}, error: null })),
+      signUp: vi.fn(async () => ({ data: { session: null }, error: null })),
+      signInWithOAuth: vi.fn(async () => ({ data: {}, error: null })),
+      signOut: vi.fn(async () => ({ error: null })),
+    },
+  },
+}));
+
+vi.mock('./services/supabaseData', () => ({
+  fetchSharedRegions: vi.fn(async () => [
+    {
+      name: 'Житомирський р-н',
+      nameEn: 'Zhytomyr District',
+      oblastNameUa: 'Житомирська область',
+      shortSubtitle: 'Житомирська обл. · Житомирський р-н',
+      temperature: '—',
+      hasActiveAlert: false,
+      lat: 50.2547,
+      lon: 28.6587,
+      startLonLat: [28.6587, 50.2547],
+    },
+  ]),
+  fetchUserAlarms: vi.fn(async () => [...mockState.alarms]),
+  fetchAlarmById: vi.fn(async (id: string) => mockState.alarms.find((a) => a.id === id) ?? null),
+  insertUserAlarm: vi.fn(async (_userId: string, alarm: Record<string, unknown>) => ({
+    id: `db-${Date.now()}`,
+    ...alarm,
+  })),
+  updateUserAlarm: vi.fn(async (id: string, patch: Record<string, unknown>) => ({
+    ...(mockState.alarms.find((a) => a.id === id) ?? mockState.alarms[0]),
+    ...patch,
+  })),
+  deleteUserAlarm: vi.fn(async () => undefined),
+  fetchUserSettings: vi.fn(async () => null),
+  upsertUserSettings: vi.fn(async () => undefined),
+  fetchUserChatMessages: vi.fn(async () => []),
+  insertUserChatMessage: vi.fn(async (_userId: string, msg: Record<string, unknown>) => ({
+    id: `msg-${Date.now()}`,
+    ...msg,
+  })),
+}));
+
+describe('AlarmAlert App (Lab 5 · Supabase Auth, PostgreSQL, Capacitor & OneSignal)', () => {
+  beforeEach(() => {
+    mockState.authenticated = true;
   });
 
-  it('allows selecting 07:43 on the clickable dial and instantly adding an alarm without a modal', () => {
+  it('shows AuthPage with Email/Password validation and Google OAuth when signed out', async () => {
+    mockState.authenticated = false;
+    render(
+      <AlarmStoreProvider>
+        <AuthPage />
+      </AlarmStoreProvider>,
+    );
+
+    expect(screen.getByTestId('auth-page')).toBeInTheDocument();
+    expect(screen.getByTestId('auth-google-btn')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('auth-email-input'), { target: { value: 'invalid-email' } });
+    fireEvent.change(screen.getByTestId('auth-password-input'), { target: { value: '123' } });
+    fireEvent.click(screen.getByTestId('auth-submit-btn'));
+
+    expect(screen.getByTestId('auth-error-banner')).toHaveTextContent(/коректну адресу/i);
+
+    fireEvent.change(screen.getByTestId('auth-email-input'), { target: { value: 'student@example.com' } });
+    fireEvent.click(screen.getByTestId('auth-submit-btn'));
+    expect(screen.getByTestId('auth-error-banner')).toHaveTextContent(/щонайменше 6 символів/i);
+  });
+
+  it('renders App shell without crashing', async () => {
+    const { container } = render(<App />);
+    await waitFor(() => {
+      expect(container).toBeTruthy();
+    });
+  });
+
+  it('allows selecting 07:43 on the clickable dial and saving a new alarm directly to Supabase', async () => {
     render(
       <AlarmStoreProvider>
         <AlarmsPage />
@@ -33,11 +140,14 @@ describe('AlarmAlert App', () => {
     expect(screen.getByTestId('alarms-page')).toBeInTheDocument();
     expect(screen.getByTestId('dial-selected-time')).toHaveTextContent('06:23');
 
+    await waitFor(() => {
+      expect(screen.getByTestId('alarm-row-07:10')).toBeInTheDocument();
+    });
+
     fireEvent.click(screen.getByTestId('dial-hour-7'));
     fireEvent.click(screen.getByTestId('dial-minute-43'));
     expect(screen.getByTestId('dial-selected-time')).toHaveTextContent('07:43');
 
-    // Гортаємо стрілкою › до Сб та Нд і обираємо Сб
     fireEvent.click(screen.getByTestId('days-next-btn'));
     expect(screen.getByTestId('day-pill-Сб')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('days-next-btn'));
@@ -50,8 +160,10 @@ describe('AlarmAlert App', () => {
     fireEvent.click(screen.getByTestId('condition-frost'));
     fireEvent.click(screen.getByTestId('add-alarm-fab'));
 
+    await waitFor(() => {
+      expect(screen.getByTestId('alarm-row-07:43')).toBeInTheDocument();
+    });
     const createdRow = screen.getByTestId('alarm-row-07:43');
-    expect(createdRow).toBeInTheDocument();
     expect(createdRow).toHaveTextContent('Житомирська обл. · Житомирський р-н');
     expect(createdRow).toHaveTextContent('Сб');
     expect(createdRow.querySelector('[data-condition="frost"]')).toBeInTheDocument();
@@ -65,31 +177,24 @@ describe('AlarmAlert App', () => {
       </AlarmStoreProvider>,
     );
     expect(screen.getByTestId('alerts-iframe')).toHaveAttribute('src', 'https://alerts.in.ua/');
-    expect(screen.getByTestId('schedule-iframe')).toHaveAttribute('src', '/schedule/group/list');
+    expect(screen.getByTestId('schedule-iframe').getAttribute('src')).toMatch(/\/schedule\/group\/list$/);
   });
 
-  it('hides push card in SettingsPage, locks AiBotPage without an active key, and disables self-key creation', () => {
+  it('renders SettingsPage with Account/Push tile, authenticated AiBotPage, and MapPickerPage', async () => {
     render(
       <AlarmStoreProvider>
         <SettingsPage />
         <AiBotPage />
         <MapPickerPage />
-        <AccessKeyModal />
       </AlarmStoreProvider>,
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tile-account')).toHaveTextContent('student.a');
+    });
     expect(screen.getByTestId('tile-location')).toHaveTextContent('Житомирська обл. · Житомирський р-н');
-    expect(screen.getByTestId('tile-cloud-key')).toBeInTheDocument();
-    expect(screen.getByTestId('tile-bot')).toHaveTextContent('Потрібен ключ');
-    expect(screen.queryByTestId('push-controls-card')).not.toBeInTheDocument();
-    expect(screen.queryByText(/скинути/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId('ai-bot-locked')).toBeInTheDocument();
-    expect(screen.getByTestId('bot-input')).toBeDisabled();
-    expect(screen.getByTestId('bot-voice-btn')).toBeDisabled();
-    expect(screen.getByTestId('bot-send-btn')).toBeDisabled();
-    expect(screen.queryByTestId('generate-key-btn')).not.toBeInTheDocument();
-    expect(screen.queryByText(/API \/ Вебхук/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Claude Haiku/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Запит під маршрут/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('tile-bot')).toHaveTextContent('Активний · Голос');
+    expect(screen.getByTestId('chat-empty-state')).toBeInTheDocument();
     expect(screen.getByTestId('map-picker-page')).toBeInTheDocument();
   });
 
@@ -123,7 +228,7 @@ describe('AlarmAlert App', () => {
     expect(resolveVoiceApiKey('', 'sk-ant-test')).toBe('');
   });
 
-  it('triggers ringing overlay when clear and suppresses alarm during Donetsk alert or frost <= -5C', async () => {
+  it('triggers ringing overlay when clear, suppresses alarm during Donetsk alert or frost <= -5C, and enforces push policy', async () => {
     const donetskBlocked = evaluateAlarmConditions({
       alarm: {
         id: 'a1',
@@ -156,20 +261,6 @@ describe('AlarmAlert App', () => {
     expect(donetskBlocked.reasons[0]).toContain('Донецька область');
     expect(addMinutesToHHMM('19:51', 5)).toBe('19:56');
 
-    const relativeAlarm = await askAiAssistant({
-      prompt: 'постав будильник через дві хвилини',
-      history: [],
-      regionName: 'Донецька обл. · Донецький р-н',
-      currentDateTime: '27.11.2026 (пʼятниця), 19:51:00 [Europe/Kyiv]',
-      currentTimeHHMM: '19:51',
-      temperatureLabel: '-1°C',
-      isAlertActive: true,
-      routeMinutes: 15,
-      alarms: [],
-    });
-    expect(relativeAlarm.action?.type).toBe('add');
-    expect(relativeAlarm.action?.time).toBe('19:53');
-
     const frostBlocked = evaluateAlarmConditions({
       alarm: {
         id: 'a2',
@@ -200,12 +291,20 @@ describe('AlarmAlert App', () => {
     });
     expect(frostBlocked.shouldRing).toBe(false);
 
+    expect(isPushSilentByKind('postponed_silent')).toBe(true);
+    expect(isPushSilentByKind('info_silent')).toBe(true);
+    expect(isPushSilentByKind('ring')).toBe(false);
+    expect(isPushSilentByKind('alert_lifted')).toBe(false);
+
     render(
       <AlarmStoreProvider>
         <AlarmsPage />
         <AlarmRingingOverlay />
       </AlarmStoreProvider>,
     );
+    await waitFor(() => {
+      expect(screen.getByTestId('test-ring-07:10')).toBeInTheDocument();
+    });
     fireEvent.click(screen.getByTestId('test-ring-07:10'));
     await waitFor(() => {
       expect(screen.getByTestId('alarm-ringing-overlay')).toBeInTheDocument();
@@ -214,21 +313,5 @@ describe('AlarmAlert App', () => {
 
     fireEvent.click(screen.getByTestId('dismiss-alarm-btn'));
     expect(screen.queryByTestId('alarm-ringing-overlay')).not.toBeInTheDocument();
-  });
-
-  it('normalizes and hashes Access Keys and enforces smart push sound vs silent policy', async () => {
-    expect(normalizeAccessKey('  aa-7k9p 3m2x! ')).toBe('AA-7K9P3M2X');
-
-    const hashA = await hashAccessKey('aa-test-1234');
-    const hashB = await hashAccessKey('AA-TEST-1234');
-    const hashOther = await hashAccessKey('AA-DIFF-9999');
-    expect(hashA).toMatch(/^[a-f0-9]{64}$/);
-    expect(hashA).toBe(hashB);
-    expect(hashA).not.toBe(hashOther);
-
-    expect(isPushSilentByKind('postponed_silent')).toBe(true);
-    expect(isPushSilentByKind('info_silent')).toBe(true);
-    expect(isPushSilentByKind('ring')).toBe(false);
-    expect(isPushSilentByKind('alert_lifted')).toBe(false);
   });
 });

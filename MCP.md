@@ -1,4 +1,4 @@
-# MCP.md — Інтеграція Model Context Protocol (Supabase MCP + Figma MCP + Chrome DevTools MCP)
+# MCP.md — Інтеграція Model Context Protocol (Supabase MCP + OneSignal MCP + Figma MCP + Chrome DevTools MCP)
 
 Цей документ описує підключення, конфігурацію, робочі протоколи та правила безпеки для всіх MCP-серверів, що використовуються під час розробки, аудиту й деплою **AlarmAlert-App**.
 
@@ -8,7 +8,8 @@
 
 | MCP-сервер | Роль у проєкті | Режим роботи | Точка підключення |
 |---|---|---|---|
-| **Supabase MCP** (`supabase`) | Створення й адміністрування хмарної БД `alarmalert-db` (`ljpwhvbczlyqzhfqsgww`, `eu-central-1`), SQL-міграції, Row-Level Security (RLS), видача ключів доступу з TTL та аудит безпеки | Remote HTTP (OAuth) | `https://mcp.supabase.com/mcp?project_ref=ljpwhvbczlyqzhfqsgww` |
+| **Supabase MCP** (`supabase`) | Створення й адміністрування хмарної БД `alarmalert-db` (`ljpwhvbczlyqzhfqsgww`, `eu-central-1`), SQL-міграції, Row-Level Security (RLS) під `auth.users` та аудит безпеки | Remote HTTP (OAuth) | `https://mcp.supabase.com/mcp?project_ref=ljpwhvbczlyqzhfqsgww` |
+| **OneSignal MCP** (`onesignal`) | Перевірка мобільного застосунку Push-сповіщень (`list_apps`, `onesignal_health`) у панелі OneSignal | Remote HTTP (OAuth) | `https://api.onesignal.com/mcp/oauth` |
 | **Figma MCP** (`figma` / `figma-desktop`) | Отримання макетів, токенів, геометрії, референсних скріншотів і SVG-асетів із файлу `AlarmAlert UI` (`KqHKafvEzumNgrBZhHLaJ0`) | `read-only` (OAuth) | Remote: `https://mcp.figma.com/mcp`<br>Desktop: `http://127.0.0.1:3845/mcp` |
 | **Chrome DevTools MCP** (`chrome-devtools`) | Жива верифікація UI (`393×852` і desktop), перевірка DOM/консолі/мережі, тестування реальних тривог і будильника, автоматизація деплою на GitHub / Render / Netlify | Локальний DevTools протокол (CDP) | `chrome://inspect/#remote-debugging`<br>(`127.0.0.1:9222`) |
 
@@ -88,19 +89,21 @@
 }
 ```
 
-### 4.2. Схема бази даних і протокол інструментів Supabase MCP
-Усі міграції зафіксовано в каталозі `supabase/migrations/` і застосовано через `apply_migration`:
+### 4.2. Схема бази даних (ЛР №5) і протокол інструментів Supabase MCP
+Усі міграції зафіксовано в каталозі `supabase/migrations/` (зокрема `202612260001_lab5_auth_tables_and_rls.sql`) і перевірено через `list_tables` до й після міграції:
 
-| Інструмент MCP | Призначення в AlarmAlert |
-|---|---|
-| `create_project` / `get_project_url` / `get_publishable_keys` | Ініціалізація проєкту `alarmalert-db` (`eu-central-1`) та отримання публічного `sb_publishable_...` ключа |
-| `apply_migration` | Створення `public.alarm_vaults`, `public.push_events`, тригера `prevent_vault_expiry_tamper` і політик RLS |
-| `execute_sql` / `list_tables` | Видача обмежених за часом ключів доступу (SHA-256 хеш + `expires_at`, 21 день) та контроль стану таблиць |
-| `get_advisors` (`security` / `performance`) | Аудит безпеки (0 попереджень RLS, `search_path = ''`, `REVOKE INSERT, DELETE` для `anon`/`authenticated`) |
+| Таблиця (`public`) | Тип доступу | RLS-правило (`authenticated`) |
+|---|---|---|
+| `public.alert_regions` | Спільний довідник (6 регіонів) | `SELECT using (true)` |
+| `public.alarms` | Приватні будильники користувача | `SELECT / INSERT / UPDATE / DELETE` лише при `(select auth.uid()) = user_id` |
+| `public.user_settings` | Приватні налаштування й локація | `SELECT / INSERT / UPDATE / DELETE` лише при `(select auth.uid()) = user_id` |
+| `public.chat_messages` | Приватна історія чату ШІ-бота | `SELECT / INSERT / DELETE` лише при `(select auth.uid()) = user_id` |
 
-### 4.3. Модель доступу та безпеки Supabase
-- У таблиці `public.alarm_vaults` зберігаються лише **SHA-256 хеші ключів** (`key_hash`), а самостійне створення або видалення ключів клієнтом заборонене на рівні Postgres (`REVOKE INSERT, DELETE`).
-- Активний непрострочений ключ (`expires_at is null or expires_at > now()`) відкриває хмарну синхронізацію будильників і доступ до **ШІ-бота** (перевіряється і на клієнті, і на сервері `server.mjs` через заголовок `x-alarm-key-hash`).
+Аудит `get_advisors(type="security")`: **0 попереджень**.
+
+### 4.3. OneSignal MCP
+- Endpoint: `https://api.onesignal.com/mcp/oauth` (зафіксовано у `.mcp.json`).
+- Команда перевірки: `list_apps` (звірка назви застосунку з OneSignal App ID у локальному `.env`). Якщо AI tool access у OneSignal ще не активовано для навчального акаунта, налаштування продовжується через панель OneSignal (перевірка доставки Push на фізичний телефон виконується через `Audience → Subscriptions` та `Test & Preview`).
 
 ---
 

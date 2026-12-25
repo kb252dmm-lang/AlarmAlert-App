@@ -2,11 +2,10 @@ import { IonContent, IonIcon, IonPage, useIonRouter } from '@ionic/react';
 import {
   bicycleOutline,
   carOutline,
-  cloudDoneOutline,
-  keyOutline,
   locationOutline,
   musicalNotesOutline,
   notificationsOutline,
+  personCircleOutline,
   pulseOutline,
   rainyOutline,
   sparklesOutline,
@@ -52,9 +51,7 @@ const SettingsPage: React.FC = () => {
     alertsSnapshot,
     weather,
     routeSummary,
-    accessKey,
-    isAccessKeyActive,
-    cloudSyncStatus,
+    authUser,
     setGridDensity,
     setActiveTile,
     openMapPickerTab,
@@ -65,7 +62,7 @@ const SettingsPage: React.FC = () => {
     refreshLiveWeather,
     refreshLiveAlerts,
     refreshRoute,
-    setAuthModalOpen,
+    setAccountModalOpen,
   } = useAlarmStore();
 
   const t = getTranslations(settings.language);
@@ -130,10 +127,10 @@ const SettingsPage: React.FC = () => {
     {
       id: 'bot',
       title: t.settings.aiBot,
-      subtitle: isAccessKeyActive ? 'Активний · Голос' : 'Потрібен ключ',
+      subtitle: 'Активний · Голос',
       icon: sparklesOutline,
-      accent: isAccessKeyActive ? 'primary' : 'muted',
-      dotColor: isAccessKeyActive ? 'blue' : undefined,
+      accent: 'primary',
+      dotColor: 'blue',
       onClick: () => {
         setActiveTile('bot');
         router.push('/ai-bot');
@@ -168,20 +165,15 @@ const SettingsPage: React.FC = () => {
       onClick: toggleLanguage,
     },
     {
-      id: 'cloud-key',
-      title: 'Ключ · Хмара',
-      subtitle:
-        isAccessKeyActive && accessKey
-          ? cloudSyncStatus === 'synced'
-            ? `${accessKey.slice(0, 7)}… · OK`
-            : 'Синхронізація'
-          : 'Ввести ключ',
-      icon: isAccessKeyActive ? cloudDoneOutline : keyOutline,
-      accent: isAccessKeyActive ? 'primary' : 'muted',
-      dotColor: isAccessKeyActive ? 'blue' : undefined,
+      id: 'account',
+      title: 'Акаунт · Push',
+      subtitle: authUser?.email ? authUser.email.split('@')[0] : 'Supabase Auth',
+      icon: personCircleOutline,
+      accent: 'primary',
+      dotColor: 'blue',
       onClick: () => {
-        setActiveTile('cloud-key');
-        setAuthModalOpen(true);
+        setActiveTile('account');
+        setAccountModalOpen(true);
       },
     },
   ];

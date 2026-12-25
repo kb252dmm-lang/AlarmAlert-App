@@ -101,12 +101,15 @@ flowchart LR
 Скопіюйте `.env.example` у `.env` (файл `.env` ігнорується Git і **ніколи не комітиться**):
 
 ```env
-OPENROUTER_API_KEY=your_openrouter_key_here
-# Опційно (інакше використовується безкоштовний OSRM):
-# ORS_API_KEY=your_openrouteservice_key_here
+VITE_SUPABASE_URL=
+VITE_SUPABASE_PUBLISHABLE_KEY=
+VITE_ONESIGNAL_APP_ID=
+VITE_API_BASE_URL=
+OPENROUTER_API_KEY=
+ORS_API_KEY=
 ```
 
-### Команди розробки та тестування
+### Команди розробки, тестування та нативної Android-збірки (ЛР №5)
 ```bash
 # Встановлення залежностей
 npm install
@@ -117,18 +120,32 @@ npm run dev
 # Production-збірка (TypeScript + Vite -> dist/)
 npm run build
 
+# Синхронізація вебчастини й плагінів Capacitor (Geolocation, Share, OneSignal) в Android
+npx cap sync android
+
+# Збірка нативного APK без Android Studio (помістіть google-services.json у android/app/)
+cd android && ./gradlew assembleDebug
+
 # Запуск production-сервера локально (http://localhost:10000)
 npm start
 
 # Лінтинг (ESLint 0 warnings + typecheck e2e + Prettier)
 npm run lint
 
-# Модульні тести (Vitest — 6 тестів)
+# Модульні тести (Vitest — 7 тестів)
 npm run test:unit
 
 # Одноразовий keep-alive пінг
 npm run keep-alive
 ```
+
+### Лабораторна робота №5 (Supabase Auth + PostgreSQL + Capacitor + OneSignal)
+- **Авторизація:** Supabase Auth (`@supabase/supabase-js`) — реєстрація (`signUp`), вхід (`signInWithPassword`), вхід через Google (`signInWithOAuth`), вихід (`signOut`) із повним очищенням памʼяті.
+- **Схема БД і RLS (`supabase/migrations/202612260001_lab5_auth_tables_and_rls.sql`):**
+  - `public.alert_regions` (спільний довідник регіонів),
+  - `public.alarms`, `public.user_settings`, `public.chat_messages` (приватні таблиці з `auth.uid() = user_id`).
+- **Нативні плагіни Capacitor:** `@capacitor/geolocation` (реальний GPS на карті + визначення області/району й маршруту до ЖДТУ) та `@capacitor/share` (системне поширення будильника з даних Supabase).
+- **Мобільні Push-сповіщення:** `@onesignal/capacitor-plugin` + Firebase Cloud Messaging (`android/app/google-services.json`, файл у `.gitignore`).
 
 > **Примітка для Windows PowerShell:** за обмеженої політики виконання скриптів запускайте команди через `npm.cmd` (наприклад, `npm.cmd run lint`, `npm.cmd run test:unit`, `npm.cmd run build`).
 

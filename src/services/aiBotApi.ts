@@ -258,7 +258,7 @@ export async function askAiAssistant(params: {
   alarms: AlarmItem[];
   geminiApiKey?: string;
   n8nWebhookUrl?: string;
-  accessKeyHash?: string;
+  supabaseAccessToken?: string;
 }): Promise<AiReply> {
   const n8nUrl = params.n8nWebhookUrl?.trim() ?? '';
   const apiKey = params.geminiApiKey?.trim() ?? '';
@@ -281,8 +281,8 @@ export async function askAiAssistant(params: {
   if (!isNative && !apiKey && !n8nUrl) {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (params.accessKeyHash) {
-        headers['x-alarm-key-hash'] = params.accessKeyHash;
+      if (params.supabaseAccessToken) {
+        headers['x-supabase-token'] = params.supabaseAccessToken;
       }
       const res = await fetch(`${apiBase}/api/openrouter-chat`, {
         method: 'POST',
@@ -503,8 +503,8 @@ export async function askAiAssistant(params: {
   try {
     const freeEndpoint = isNative ? 'https://text.pollinations.ai/' : '/api/ai-free';
     const freeHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (!isNative && params.accessKeyHash) {
-      freeHeaders['x-alarm-key-hash'] = params.accessKeyHash;
+    if (!isNative && params.supabaseAccessToken) {
+      freeHeaders['x-supabase-token'] = params.supabaseAccessToken;
     }
     const res = await fetch(freeEndpoint, {
       method: 'POST',

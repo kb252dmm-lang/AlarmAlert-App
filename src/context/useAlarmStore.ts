@@ -14,14 +14,22 @@ import type {
 import type { SkippedAlarmNotice } from '../services/alarmEvaluator';
 import type { AlertsSnapshot } from '../services/alertsApi';
 import type { SelectedLocation } from '../services/geocodingApi';
+import type { OneSignalStatus } from '../services/oneSignalService';
 import type { PushPermissionState } from '../services/pushService';
-import type { RouteSummary, TransportProfile } from '../services/routeApi';
-import type { CloudPushEvent } from '../services/supabaseSync';
+import type { RouteSummary } from '../services/routeApi';
 import type { WeatherResult } from '../services/weatherApi';
 
-export type CloudSyncStatus = 'local' | 'syncing' | 'synced' | 'error';
+export interface AuthUserInfo {
+  id: string;
+  email: string | null;
+}
 
-export interface AlarmStoreValue {
+export interface AlarmStoreContextValue {
+  authUser: AuthUserInfo | null;
+  authLoading: boolean;
+  dataLoading: boolean;
+  dataError: string | null;
+  regions: RegionOption[];
   alarms: AlarmItem[];
   activeDays: DayCode[];
   activeConditions: ConditionKey[];
@@ -37,24 +45,29 @@ export interface AlarmStoreValue {
   skippedNotice: SkippedAlarmNotice | null;
   isBotLoading: boolean;
   isRouteLoading: boolean;
-  accessKey: string | null;
-  accessKeyHash: string | null;
-  accessKeyExpiresAt: string | null;
-  isAccessKeyActive: boolean;
-  cloudSyncStatus: CloudSyncStatus;
-  lastCloudSyncAt: string | null;
-  cloudPushEvents: CloudPushEvent[];
-  isAuthModalOpen: boolean;
+  isAccountModalOpen: boolean;
   pushPermission: PushPermissionState;
-  setAuthModalOpen: (open: boolean) => void;
-  connectAccessKey: (rawKey: string) => Promise<{ ok: boolean; mode?: 'loaded' | 'created'; error?: string }>;
-  syncCloudNow: () => Promise<boolean>;
-  disconnectAccessKey: () => void;
+  oneSignalStatus: OneSignalStatus;
+  setAccountModalOpen: (open: boolean) => void;
+  signInWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; needsEmailConfirmation?: boolean; error?: string }>;
+  signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  signOut: () => Promise<void>;
+  refreshFromSupabase: () => Promise<void>;
   enablePushNotifications: () => Promise<PushPermissionState>;
-  sendTestPush: (mode: 'loud' | 'silent') => Promise<{ delivered: boolean; silent: boolean }>;
+  requestNativePushPermission: () => Promise<{ granted: boolean; subscriptionId: string | null; error?: string }>;
+  locateWithDeviceGps: () => Promise<{ ok: boolean; message: string }>;
   toggleAlarm: (id: string) => void;
   addAlarm: (time: string, label?: string, conditions?: ConditionKey[]) => void;
-  deleteAlarm: (id: string) => void;
+  updateAlarm: (
+    id: string,
+    patch: Partial<Pick<AlarmItem, 'time' | 'label' | 'days' | 'conditions' | 'enabled'>>,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  replaceAlarmInMemory: (fresh: AlarmItem) => void;
+  deleteAlarm: (id: string) => Promise<void>;
   dismissRingingAlarm: () => void;
   dismissSkippedNotice: () => void;
   snoozeRingingAlarm: (minutes?: number) => void;
@@ -86,13 +99,12 @@ export interface AlarmStoreValue {
   ) => void;
   refreshLiveWeather: () => Promise<void>;
   refreshLiveAlerts: () => Promise<void>;
-  refreshRoute: (profileOverride?: TransportProfile, keyOverride?: string, webhookOverride?: string) => Promise<void>;
-  resetAllLocalData: () => void;
+  refreshRoute: (overrideProfile?: AppSettingsState['transportProfile']) => Promise<void>;
 }
 
-export const AlarmStoreContext = createContext<AlarmStoreValue | null>(null);
+export const AlarmStoreContext = createContext<AlarmStoreContextValue | undefined>(undefined);
 
-export function useAlarmStore(): AlarmStoreValue {
+export function useAlarmStore(): AlarmStoreContextValue {
   const ctx = useContext(AlarmStoreContext);
   if (!ctx) {
     throw new Error('useAlarmStore must be used inside AlarmStoreProvider');

@@ -3,6 +3,7 @@ import {
   IonIcon,
   IonLabel,
   IonRouterOutlet,
+  IonSpinner,
   IonTabBar,
   IonTabButton,
   IonTabs,
@@ -24,7 +25,7 @@ import {
 import React, { useState } from 'react';
 import { Navigate, Route } from 'react-router-dom';
 
-import AccessKeyModal from './components/AccessKeyModal';
+import AccountModal from './components/AccountModal';
 import AlarmRingingOverlay from './components/AlarmRingingOverlay';
 import { AlarmStoreProvider } from './context/AlarmStoreContext';
 import { useAlarmStore } from './context/useAlarmStore';
@@ -32,6 +33,7 @@ import { getTranslations } from './i18n/translations';
 import AiBotPage from './pages/AiBotPage';
 import AlarmsPage from './pages/AlarmsPage';
 import AlertsMapPage from './pages/AlertsMapPage';
+import AuthPage from './pages/AuthPage';
 import MapPickerPage from './pages/MapPickerPage';
 import SchedulePage from './pages/SchedulePage';
 import SettingsPage from './pages/SettingsPage';
@@ -71,8 +73,42 @@ function resolveInitialTab(): string {
 
 const AppShell: React.FC = () => {
   const [selectedTab, setSelectedTab] = useState<string>(resolveInitialTab);
-  const { settings } = useAlarmStore();
+  const { authUser, authLoading, settings } = useAlarmStore();
   const t = getTranslations(settings.language);
+
+  if (authLoading) {
+    return (
+      <div
+        data-testid="auth-loading-shell"
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '12px',
+          background: '#ffffff',
+          color: '#64748b',
+          fontSize: '13px',
+        }}
+      >
+        <IonSpinner name="crescent" />
+        <span>Перевірка сесії Supabase...</span>
+      </div>
+    );
+  }
+
+  // Приватні екрани відкриваються ЛИШЕ за наявності чинної сесії Supabase Auth
+  if (!authUser) {
+    return (
+      <IonReactRouter>
+        <IonRouterOutlet>
+          <Route element={<AuthPage />} path="/auth" />
+          <Route element={<Navigate replace to="/auth" />} path="*" />
+        </IonRouterOutlet>
+      </IonReactRouter>
+    );
+  }
 
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/map-picker')) {
     return <MapPickerPage />;
@@ -89,6 +125,7 @@ const AppShell: React.FC = () => {
           <Route element={<AiBotPage />} path="/ai-bot" />
           <Route element={<SettingsPage />} path="/settings" />
           <Route element={<MapPickerPage />} path="/map-picker" />
+          <Route element={<Navigate replace to="/alarms" />} path="/auth" />
           <Route element={<Navigate replace to="/alarms" />} path="/" />
         </IonRouterOutlet>
 
@@ -159,7 +196,7 @@ const App: React.FC = () => (
     <AlarmStoreProvider>
       <AppShell />
       <AlarmRingingOverlay />
-      <AccessKeyModal />
+      <AccountModal />
     </AlarmStoreProvider>
   </IonApp>
 );
