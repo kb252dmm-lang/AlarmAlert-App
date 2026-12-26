@@ -1,3 +1,5 @@
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -368,6 +370,44 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [clearPrivateMemory, loadUserDataFromSupabase]);
 
+  // Обробка нативного deep-link callback (com.alarmalert.app://auth-callback) після Google OAuth у Chrome Custom Tabs
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+    void CapApp.addListener('appUrlOpen', async ({ url }) => {
+      if (!url || !url.startsWith('com.alarmalert.app://auth-callback')) return;
+      void Browser.close().catch(() => undefined);
+      try {
+        const parsed = new URL(url);
+        const code = parsed.searchParams.get('code');
+        if (code) {
+          await supabase.auth.exchangeCodeForSession(code);
+          return;
+        }
+        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+        if (accessToken && refreshToken) {
+          await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+        }
+      } catch {
+        // Non-fatal: користувач може повторити вхід
+      }
+    }).then((handle) => {
+      listenerHandle = handle;
+    });
+
+    return () => {
+      if (listenerHandle) {
+        void listenerHandle.remove();
+      }
+    };
+  }, []);
+
   // Автозбереження змін user_settings у PostgreSQL Supabase (debounce 500 мс)
   useEffect(() => {
     if (!authUser || !hasLoadedSettingsRef.current || isHydratingSettingsRef.current) return undefined;
@@ -416,11 +456,26 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const signInWithGoogle = useCallback(async () => {
     try {
-      const redirectTo = Capacitor.isNativePlatform()
-        ? 'com.alarmalert.app://auth-callback'
-        : typeof window !== 'undefined'
-          ? `${window.location.origin}/alarms`
-          : undefined;
+      if (Capacitor.isNativePlatform()) {
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: 'com.alarmalert.app://auth-callback',
+            skipBrowserRedirect: true,
+            queryParams: { prompt: 'select_account' },
+          },
+        });
+        if (error) {
+          return { ok: false, error: localizeAuthError(error.message) };
+        }
+        if (data?.url) {
+          await Browser.open({ url: data.url, windowName: '_self' });
+          return { ok: true };
+        }
+        return { ok: false, error: 'Не вдалося отримати посилання авторизації Google.' };
+      }
+
+      const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/alarms` : undefined;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {

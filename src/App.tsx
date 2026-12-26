@@ -76,6 +76,10 @@ const AppShell: React.FC = () => {
   const { authUser, authLoading, settings } = useAlarmStore();
   const t = getTranslations(settings.language);
 
+  const isOAuthCallback =
+    typeof window !== 'undefined' &&
+    (window.location.search.includes('code=') || window.location.hash.includes('access_token='));
+
   if (authLoading) {
     return (
       <div
@@ -93,7 +97,7 @@ const AppShell: React.FC = () => {
         }}
       >
         <IonSpinner name="crescent" />
-        <span>Перевірка сесії Supabase...</span>
+        <span>{isOAuthCallback ? 'Завершення входу через Google...' : 'Перевірка сесії Supabase...'}</span>
       </div>
     );
   }
