@@ -175,7 +175,7 @@ const AlarmDetailModal: React.FC<AlarmDetailModalProps> = ({ alarm, onClose, onS
                 className="aa-detail-input"
                 data-testid="detail-label-input"
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Напр. Перша пара в ЖДТУ"
+                placeholder="Напр. Ранковий підйом / Поїздка"
                 type="text"
                 value={label}
               />

@@ -9,7 +9,7 @@ export interface RouteSummary {
   errorHint?: string;
 }
 
-// Цільова точка маршруту: Житомирська політехніка [lon, lat]
+// Цільова точка маршруту за замовчуванням [lon, lat]
 export const UNIVERSITY_COORDS: [number, number] = [28.6368, 50.2442];
 
 const OSRM_PROFILE_MAP: Record<TransportProfile, string> = {

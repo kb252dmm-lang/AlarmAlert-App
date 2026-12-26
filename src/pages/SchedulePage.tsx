@@ -24,7 +24,7 @@ const SchedulePage: React.FC = () => {
             data-testid="schedule-iframe"
             onLoad={() => setIsLoading(false)}
             src={SCHEDULE_HOST_URL}
-            title="Розклад ЖДТУ"
+            title="Розклад занять"
           />
         </div>
       </IonContent>
