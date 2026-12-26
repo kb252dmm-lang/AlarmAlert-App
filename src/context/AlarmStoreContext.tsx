@@ -25,6 +25,11 @@ import {
   reverseGeocodeUa,
   type SelectedLocation,
 } from '../services/geocodingApi';
+import {
+  stopNativeFullScreenAlarm,
+  syncNativeAlarmClock,
+  triggerNativeFullScreenAlarm,
+} from '../services/nativeAlarmPlugin';
 import { getDevicePosition } from '../services/nativeDevice';
 import {
   getOneSignalStatus,
@@ -40,7 +45,6 @@ import {
   registerPushServiceWorker,
   requestPushPermission,
   sendSmartPush,
-  syncNativeAlarmSchedules,
   type PushPermissionState,
 } from '../services/pushService';
 import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
@@ -505,11 +509,12 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     clearPrivateMemory();
   }, [clearPrivateMemory]);
 
-  // Синхронізуємо активні будильники з нативним планувальником Android (для спрацювання навіть у фоні)
+  // Синхронізуємо активні будильники з нативним Android AlarmManager.setAlarmClock
+  // (прокидає заблокований екран, відкриває повноекранне вікно будильника і грає системний рингтон)
   useEffect(() => {
     if (!authUser || !Capacitor.isNativePlatform()) return;
-    void syncNativeAlarmSchedules(alarms);
-  }, [alarms, authUser]);
+    void syncNativeAlarmClock(alarms, settings.vibrationEnabled, settings.alertsEnabled);
+  }, [alarms, authUser, settings.alertsEnabled, settings.vibrationEnabled]);
 
   // Перевірка живих API тривоги та погоди перед спрацюванням будильника
   const evaluateAndTriggerAlarm = useCallback(
@@ -581,6 +586,20 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       setSkippedNotice(null);
       setRingingAlarm(alarm);
+
+      if (Capacitor.isNativePlatform()) {
+        // На Android запускаємо нативний повноекранний будильник + системний рингтон USAGE_ALARM + вібрацію
+        void triggerNativeFullScreenAlarm({
+          alarmId: alarm.id,
+          time: alarm.time,
+          label: alarm.label || alarm.locationLabel || currentRegion.name,
+          oblast: alarm.oblastNameUa || selectedLocation.oblast,
+          conditions: alarm.conditions,
+          vibrationEnabled: settings.vibrationEnabled,
+        });
+        return;
+      }
+
       startAlarmLoop(settings.melody, settings.vibrationEnabled);
       void sendSmartPush({
         kind: 'ring',
@@ -818,6 +837,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const dismissRingingAlarm = useCallback(() => {
     stopAlarmLoop();
+    void stopNativeFullScreenAlarm();
     setRingingAlarm(null);
   }, []);
 
@@ -828,6 +848,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const snoozeRingingAlarm = useCallback(
     (minutes = 5) => {
       stopAlarmLoop();
+      void stopNativeFullScreenAlarm();
       if (!authUser) {
         setRingingAlarm(null);
         return;

@@ -1,5 +1,7 @@
+import { Capacitor } from '@capacitor/core';
 import { IonIcon, IonModal } from '@ionic/react';
 import {
+  alarmOutline,
   checkmarkCircleOutline,
   closeOutline,
   cloudDoneOutline,
@@ -12,6 +14,7 @@ import {
 import React, { useState } from 'react';
 
 import { useAlarmStore } from '../context/useAlarmStore';
+import { openNativeFullScreenAlarmSettings } from '../services/nativeAlarmPlugin';
 import { fetchAlarmById } from '../services/supabaseData';
 import './AccountModal.css';
 
@@ -177,6 +180,16 @@ const AccountModal: React.FC = () => {
               {oneSignalStatus.permissionGranted ? 'Дозвіл OneSignal активний' : 'Дозволити Push (OneSignal)'}
             </span>
           </button>
+          {Capacitor.isNativePlatform() && (
+            <button
+              className="aa-account-btn aa-account-btn--soft"
+              onClick={() => void openNativeFullScreenAlarmSettings()}
+              type="button"
+            >
+              <IonIcon aria-hidden="true" icon={alarmOutline} />
+              <span>Дозвіл будильника поверх екрана (Android 14+)</span>
+            </button>
+          )}
         </div>
 
         {/* Інструмент демонстрації RLS на захисті (перевірка читання запису за ID) */}
