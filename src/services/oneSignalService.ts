@@ -45,6 +45,15 @@ export async function loginOneSignalUser(userId: string): Promise<void> {
   if (!ok) return;
   try {
     await OneSignal.login(userId);
+    const hasPerm = await OneSignal.Notifications.hasPermission().catch(() => false);
+    if (hasPerm) {
+      await OneSignal.User.pushSubscription.optIn();
+    } else {
+      const granted = await OneSignal.Notifications.requestPermission(false).catch(() => false);
+      if (granted) {
+        await OneSignal.User.pushSubscription.optIn();
+      }
+    }
   } catch {
     // Non-fatal on emulator or offline start
   }
@@ -86,7 +95,10 @@ export async function requestOneSignalPermission(): Promise<{
     return { granted: false, subscriptionId: null, error: 'Не вдалося ініціалізувати OneSignal SDK.' };
   }
   try {
-    const granted = await OneSignal.Notifications.requestPermission(false);
+    const granted = await OneSignal.Notifications.requestPermission(true);
+    if (granted) {
+      await OneSignal.User.pushSubscription.optIn().catch(() => undefined);
+    }
     const subscriptionId = (await OneSignal.User.pushSubscription.getIdAsync().catch(() => null)) || null;
     return {
       granted: Boolean(granted),
