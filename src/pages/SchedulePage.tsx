@@ -1,13 +1,13 @@
+import { Capacitor } from '@capacitor/core';
 import { IonContent, IonPage } from '@ionic/react';
 import React, { useState } from 'react';
 import './SchedulePage.css';
 
-const isCapacitorNative =
-  typeof window !== 'undefined' && (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:');
+const isCapacitorNative = Capacitor.isNativePlatform();
 const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/$/, '');
 
 const SCHEDULE_HOST_URL = isCapacitorNative
-  ? 'https://rozklad.ztu.edu.ua/schedule/group/list'
+  ? `${apiBase || 'https://alarmalert-app.onrender.com'}/schedule/group/list`
   : `${apiBase}/schedule/group/list`;
 
 const SchedulePage: React.FC = () => {

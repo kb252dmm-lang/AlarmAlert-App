@@ -152,7 +152,6 @@ describe('AlarmAlert App (Lab 5 · Supabase Auth, PostgreSQL, Capacitor & OneSig
     expect(screen.getByTestId('day-pill-Сб')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('days-next-btn'));
     expect(screen.getByTestId('day-pill-Нд')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('day-pill-Сб'));
     fireEvent.click(screen.getByTestId('days-prev-btn'));
     fireEvent.click(screen.getByTestId('days-prev-btn'));
     expect(screen.getByTestId('day-pill-Пн')).toBeInTheDocument();
@@ -165,7 +164,7 @@ describe('AlarmAlert App (Lab 5 · Supabase Auth, PostgreSQL, Capacitor & OneSig
     });
     const createdRow = screen.getByTestId('alarm-row-07:43');
     expect(createdRow).toHaveTextContent('Житомирська обл. · Житомирський р-н');
-    expect(createdRow).toHaveTextContent('Сб');
+    expect(createdRow).toHaveTextContent('Щодня');
     expect(createdRow.querySelector('[data-condition="frost"]')).toBeInTheDocument();
   });
 

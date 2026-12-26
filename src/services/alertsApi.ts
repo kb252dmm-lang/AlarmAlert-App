@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 import { UKRAINE_OBLASTS } from '../data/ukraineOblasts';
 
 export interface AlertsSnapshot {
@@ -61,13 +63,11 @@ export function lookupOblastAlert(oblastAlerts: Record<string, boolean>, rawObla
 }
 
 export async function fetchLiveUkraineAlerts(): Promise<AlertsSnapshot> {
-  const isCapacitorNative =
-    typeof window !== 'undefined' &&
-    (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:');
+  const isCapacitorNative = Capacitor.isNativePlatform();
   const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/$/, '');
 
   const endpoints = isCapacitorNative
-    ? ['https://ubilling.net.ua/aerialalerts/', `${apiBase}/api/alerts`]
+    ? [`${apiBase || 'https://alarmalert-app.onrender.com'}/api/alerts`, 'https://ubilling.net.ua/aerialalerts/']
     : [`${apiBase}/api/alerts`];
 
   for (const url of endpoints) {

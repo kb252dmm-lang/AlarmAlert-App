@@ -35,10 +35,12 @@ import {
   type OneSignalStatus,
 } from '../services/oneSignalService';
 import {
+  cancelNativeScheduledAlarm,
   getPushPermissionState,
   registerPushServiceWorker,
   requestPushPermission,
   sendSmartPush,
+  syncNativeAlarmSchedules,
   type PushPermissionState,
 } from '../services/pushService';
 import { fetchCommuteRoute, type RouteSummary, type TransportProfile } from '../services/routeApi';
@@ -191,7 +193,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [regions, setRegions] = useState<RegionOption[]>([]);
   const [alarms, setAlarms] = useState<AlarmItem[]>([]);
-  const [activeDays, setActiveDays] = useState<DayCode[]>(['Пн', 'Вт', 'Ср', 'Пт']);
+  const [activeDays, setActiveDays] = useState<DayCode[]>([...WEEK_DAYS]);
   const [activeConditions, setActiveConditions] = useState<ConditionKey[]>(['alert', 'rain']);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [lessons, setLessons] = useState<LessonItem[]>([]);
@@ -269,7 +271,7 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setMessages([]);
     setLessons([]);
     setRegions([]);
-    setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
+    setActiveDays([...WEEK_DAYS]);
     setActiveConditions(['alert', 'rain']);
     setSettings(DEFAULT_SETTINGS);
     setDataError(null);
@@ -303,10 +305,10 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setActiveConditions(dbSettings.activeConditions);
       } else {
         setSettings(DEFAULT_SETTINGS);
-        setActiveDays(['Пн', 'Вт', 'Ср', 'Пт']);
+        setActiveDays([...WEEK_DAYS]);
         setActiveConditions(['alert', 'rain']);
         // Створюємо початковий рядок налаштувань для нового користувача в Supabase
-        await upsertUserSettings(userId, DEFAULT_SETTINGS, ['Пн', 'Вт', 'Ср', 'Пт'], ['alert', 'rain']);
+        await upsertUserSettings(userId, DEFAULT_SETTINGS, [...WEEK_DAYS], ['alert', 'rain']);
       }
       hasLoadedSettingsRef.current = true;
     } catch (err) {
@@ -333,6 +335,9 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setAuthToken(session.access_token);
           void loadUserDataFromSupabase(session.user.id);
           void loginOneSignalUser(session.user.id).then(() => getOneSignalStatus().then(setOneSignalStatus));
+          if (Capacitor.isNativePlatform()) {
+            void requestPushPermission().then(setPushPermission);
+          }
         } else {
           setAuthUser(null);
           setAuthToken(null);
@@ -500,9 +505,16 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     clearPrivateMemory();
   }, [clearPrivateMemory]);
 
+  // Синхронізуємо активні будильники з нативним планувальником Android (для спрацювання навіть у фоні)
+  useEffect(() => {
+    if (!authUser || !Capacitor.isNativePlatform()) return;
+    void syncNativeAlarmSchedules(alarms);
+  }, [alarms, authUser]);
+
   // Перевірка живих API тривоги та погоди перед спрацюванням будильника
   const evaluateAndTriggerAlarm = useCallback(
     async (alarm: AlarmItem) => {
+      void cancelNativeScheduledAlarm(alarm.id);
       const targetLat = alarm.lat ?? selectedLocation.lat;
       const targetLon = alarm.lon ?? selectedLocation.lon;
 
@@ -737,6 +749,8 @@ export const AlarmStoreProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addAlarm = useCallback(
     (time: string, label?: string, conditions?: ConditionKey[]) => {
       if (!authUser) return;
+      unlockAudioContext();
+      void requestPushPermission().then(setPushPermission);
       const cleanTime = time.trim() || '07:00';
       const chosenConditions = conditions ?? activeConditions;
       const daysLabel = formatDaysLabel(activeDays);

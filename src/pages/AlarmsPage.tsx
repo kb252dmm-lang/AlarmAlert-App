@@ -181,7 +181,10 @@ const AlarmsPage: React.FC = () => {
 
   // Миттєве додавання будильника за вибраним на циферблаті часом, локацією з карти та активними іконками знизу
   const handleInstantAddAlarm = () => {
-    addAlarm(`${hourStr}:${minuteStr}`, locationSubtitle, activeConditions);
+    const newTime = `${hourStr}:${minuteStr}`;
+    addAlarm(newTime, locationSubtitle, activeConditions);
+    setShareToast(`Будильник ${newTime} збережено в Supabase — спрацює зі звуком і сповіщенням`);
+    window.setTimeout(() => setShareToast(null), 3200);
   };
 
   const handleQuickShare = async (alarm: AlarmItem) => {
